@@ -40,6 +40,7 @@ async function cargarSeccion(seccion, elemento) {
     colaboradores: "view/colaboradores.html",
     usuarios: "view/usuario.html",
     carteros: "view/jornada.html",
+    reportes: "view/reportes.html",
   };
 
   try {
@@ -114,6 +115,14 @@ async function cargarSeccion(seccion, elemento) {
               window.cargarMensajeros();
             } else {
               console.warn("window.cargarMensajeros no está definida.");
+            }
+            break;
+
+            case "reportes": // O "jornada", según cómo lo tengas mapeado en tu objeto rutasHtml
+            if (typeof window.cargarReportes === "function") {
+              window.cargarReportes();
+            } else {
+              console.warn("window.cargarReportes no está definida.");
             }
             break;
 

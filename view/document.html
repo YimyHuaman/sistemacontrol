@@ -96,9 +96,7 @@
     </div>
 </div>
 
-<!-- ========================================== -->
-<!-- 2. MODAL DE DESCARGO -->
-<!-- ========================================== -->
+
 <div id="modal-descargo"
     class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 hidden backdrop-blur-sm p-4">
     <div
@@ -128,13 +126,14 @@
                         <label
                             class="absolute -top-2.5 left-3 px-1 bg-white text-[10px] font-semibold text-slate-600">Código
                             / Referencia</label>
-                        <!-- ⚡️ Evento Enter incluido para la pistola y teclado -->
-                        <input type="text" id="modalCodigoInput" placeholder="Digite código..." onkeydown="
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  window.buscarEnvioParaDescargo();
-                }
-              " class="w-full bg-white text-xs text-slate-800 py-0.5 focus:outline-none" />
+                        <!-- ⚡️ Mayúsculas automáticas y Evento Enter para pistola/teclado -->
+                        <input type="text" id="modalCodigoInput" placeholder="Digite código..."
+                            oninput="this.value = this.value.toUpperCase();" onkeydown="
+                                if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    window.buscarEnvioParaDescargo();
+                                }
+                            " class="w-full bg-white text-xs text-slate-800 py-0.5 focus:outline-none uppercase" />
                     </div>
                     <i data-lucide="barcode" class="w-4 h-4 text-slate-400 ml-2 shrink-0"></i>
                 </div>
@@ -157,7 +156,7 @@
                 </div>
             </div>
 
-            <!-- Fila compartida: Motivo y Fecha (Limpia, sin ícono duplicado) -->
+            <!-- Fila compartida: Motivo y Fecha -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div
                     class="relative border border-slate-300 rounded-xl px-3 pt-2.5 pb-1.5 bg-white focus-within:border-blue-600 focus-within:ring-1 focus-within:ring-blue-600 flex items-center">
@@ -202,9 +201,7 @@
         </div>
     </div>
 </div>
-<!-- ========================================== -->
-<!-- 3. MODAL DE DEVOLUCIÓN -->
-<!-- ========================================== -->
+
 <div id="modal-devolucion"
     class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden z-50 flex items-center justify-center p-3 overflow-y-auto">
     <div
@@ -252,7 +249,8 @@
                             / Referencia *</label>
 
                         <!-- ⚡️ Campo de texto listo para la pistola de código de barras y evento Enter -->
-                        <input type="text" id="input-codigo-barras" placeholder="Digite o escanee código..." onkeydown="
+                        <input type="text" id="input-codigo-barras" placeholder="Digite o escanee código..."
+                            oninput="this.value = this.value.toUpperCase();" onkeydown="
                 if (event.key === 'Enter') {
                   event.preventDefault();
                   window.procesarBusquedaYAgregar();

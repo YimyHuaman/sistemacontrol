@@ -416,9 +416,9 @@ window.exportarExcelDistribucion = function () {
       "Orden": celdas[6] ? celdas[6].innerText.trim() : "",
       "Destinatario": celdas[7] ? celdas[7].innerText.trim() : "",
       "Dirección / Ubigeo": celdas[8] ? celdas[8].innerText.trim() : "",
-      "Departamento": celdas[9] ? celdas[9].innerText.trim() : "",
-      "Provincia": celdas[10] ? celdas[10].innerText.trim() : "",
       "Distrito": celdas[11] ? celdas[11].innerText.trim() : "",
+      "Provincia": celdas[10] ? celdas[10].innerText.trim() : "",
+      "Departamento": celdas[9] ? celdas[9].innerText.trim() : "",
       "Estado": celdas[12] ? celdas[12].innerText.trim() : "",
       "Acceso": celdas[13] ? celdas[13].innerText.trim() : "",
       "Servicio (Desc)": celdas[14] ? celdas[14].innerText.trim() : "",
@@ -474,9 +474,9 @@ window.exportarExcelDistribucion = function () {
     { wch: 8 },  // Orden
     { wch: 25 }, // Destinatario
     { wch: 30 }, // Dirección / Ubigeo
-    { wch: 15 }, // Departamento
-    { wch: 15 }, // Provincia
     { wch: 15 }, // Distrito
+    { wch: 15 }, // Provincia
+    { wch: 15 }, // Departamento
     { wch: 15 }, // Estado
     { wch: 12 }, // Acceso
     { wch: 15 }, // Servicio (Desc)

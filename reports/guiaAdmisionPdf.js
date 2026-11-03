@@ -9,7 +9,7 @@ function imprimirGuiaAdmision(idGuia) {
 }
 window.imprimirGuiaAdmision = imprimirGuiaAdmision;
 // Lógica principal del reporte de Admisión con Supabase
-async function generarReporteGuiaAdmision(idGuia) {
+window.generarReporteGuiaAdmision = async function(idGuia) {
   try {
     const clienteSupabase =
       window.supabaseClient ||
@@ -24,7 +24,6 @@ async function generarReporteGuiaAdmision(idGuia) {
       return;
     }
 
-    // Consulta incluyendo la hoja_ruta dentro del documento y guia_fisica en la guía
     const { data, error } = await clienteSupabase
       .from("guia_documento")
       .select(
@@ -48,6 +47,7 @@ async function generarReporteGuiaAdmision(idGuia) {
           cantidad,
           fecha,
           guia_fisica,
+          codigo_barras,
           sucursal:sucursal_id (nombre)
         )
       `,
@@ -75,6 +75,7 @@ async function generarReporteGuiaAdmision(idGuia) {
       : "";
     const correlativoGuia = guiaInfo.correlativo || "1";
     const guiaRecepcion = guiaInfo.guia_fisica || "-";
+    const codigoBarras = guiaInfo.codigo_barras || "-";
     const anioActual = new Date().getFullYear();
     const tipoOperacion = (guiaInfo.tipo || "admision").toUpperCase();
 
@@ -92,7 +93,27 @@ async function generarReporteGuiaAdmision(idGuia) {
       }
     }
 
+    // ⚡️ Altura aumentada a 50 para alargarlas verticalmente
+    function generarBarcodeBase64(texto) {
+      try {
+        const canvas = document.createElement("canvas");
+        JsBarcode(canvas, texto, {
+          format: "CODE128",
+          lineColor: "#000",
+          width: 2,
+          height: 50, // 👈 Barras más altas
+          displayValue: false,
+          margin: 2
+        });
+        return canvas.toDataURL("image/png");
+      } catch (e) {
+        console.error("Error generando barcode:", e);
+        return null;
+      }
+    }
+
     const imagenLogoBase64 = await obtenerImagenBase64("resources/images.png");
+    const imagenBarcodeBase64 = generarBarcodeBase64(codigoBarras);
 
     const filasDetalle = data.map((item, index) => {
       const doc = item.documento || {};
@@ -141,8 +162,9 @@ async function generarReporteGuiaAdmision(idGuia) {
       content: [
         {
           columns: [
+            // 1. Logo
             {
-              width: "*",
+              width: 130,
               stack: [
                 imagenLogoBase64
                   ? {
@@ -150,43 +172,27 @@ async function generarReporteGuiaAdmision(idGuia) {
                       width: 130,
                       margin: [0, 0, 0, 4],
                     }
-                  : { text: "Serpost", fontSize: 20, bold: true },
-                {
-                  text: "CLIENTE: CONTRALORIA GENERAL DE LA REPUBLICA",
-                  fontSize: 8,
-                  bold: true,
-                  margin: [0, 0, 0, 3],
-                },
-                {
-                  columns: [
-                    {
-                      text: `Sucursal: ${sucursalNombre}`,
-                      fontSize: 8,
-                      bold: true,
-                    },
-                    { text: `Fecha: ${fechaGuia}`, fontSize: 8, bold: true },
-                  ],
-                  margin: [0, 2, 0, 2],
-                },
-                {
-                  columns: [
-                    {
-                      text: `Cantidad de Ítems: ${data.length}`,
-                      fontSize: 8,
-                      bold: true,
-                    },
-                    {
-                      text: `Guía de Recepción: ${guiaRecepcion}`,
-                      fontSize: 8,
-                      bold: true,
-                    },
-                  ],
-                  margin: [0, 2, 0, 2],
-                },
-              ],
+                  : { text: "Serpost", fontSize: 20, bold: true }
+              ]
             },
+            // 2. Código de barras centrado
             {
-              width: 200,
+              width: "*",
+              alignment: "center",
+              stack: [
+                imagenBarcodeBase64
+                  ? {
+                      image: imagenBarcodeBase64,
+                      width: 150,
+                      alignment: "center",
+                      margin: [0, 2, 0, 2],
+                    }
+                  : { text: codigoBarras, fontSize: 9, bold: true, alignment: "center" }
+              ]
+            },
+            // 3. Cuadro de Guía
+            {
+              width: 180,
               stack: [
                 {
                   table: {
@@ -223,13 +229,49 @@ async function generarReporteGuiaAdmision(idGuia) {
             },
           ],
         },
-        { text: "", margin: [0, 1] },
+        // Datos generales y sucursal con espacio reducido hacia la tabla
+        {
+          stack: [
+            {
+              text: "CLIENTE: CONTRALORIA GENERAL DE LA REPUBLICA",
+              fontSize: 8,
+              bold: true,
+              margin: [0, 4, 0, 2],
+            },
+            {
+              columns: [
+                {
+                  text: `Sucursal: ${sucursalNombre}`,
+                  fontSize: 8,
+                  bold: true,
+                },
+                { text: `Fecha: ${fechaGuia}`, fontSize: 8, bold: true },
+              ],
+              margin: [0, 1, 0, 1],
+            },
+            {
+              columns: [
+                {
+                  text: `Cantidad de Ítems: ${data.length}`,
+                  fontSize: 8,
+                  bold: true,
+                },
+                {
+                  text: `Guía de Recepción: ${guiaRecepcion}`,
+                  fontSize: 8,
+                  bold: true,
+                },
+              ],
+              margin: [0, 1, 0, 4], // 👈 Margen inferior más corto para acercar el título de la tabla
+            },
+          ]
+        },
         {
           text: "DETALLE DE DOCUMENTOS",
           fontSize: 9,
           bold: true,
           alignment: "center",
-          margin: [0, 0, 0, 6],
+          margin: [0, 0, 0, 4], // 👈 Espacio reducido antes de la tabla
         },
         {
           table: {
@@ -286,5 +328,5 @@ async function generarReporteGuiaAdmision(idGuia) {
       alert("Hubo un error al generar el reporte: " + error.message);
     }
   }
-}
+};
 window.generarReporteGuiaAdmision = generarReporteGuiaAdmision;

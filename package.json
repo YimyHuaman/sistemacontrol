@@ -10,6 +10,7 @@
   "license": "ISC",
   "dependencies": {
     "@supabase/supabase-js": "^2.116.0",
+    "chart.js": "^4.6.1",
     "gridjs": "^6.2.0",
     "jsbarcode": "^3.12.3",
     "lucide": "^1.46.0",

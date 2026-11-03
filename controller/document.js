@@ -355,15 +355,31 @@ window.pintarTablaDocumentos = function (datos) {
 window.inicializarModuloEnvios = inicializarModuloEnvios;
 // Funciones para el Modal de Devolución
 window.abrirModalDevolucion = function () {
+  // 1. Limpiar arreglo temporal y contador al abrir
+  if (typeof itemsDevolucionTemporal !== "undefined") {
+    itemsDevolucionTemporal = [];
+  }
+
+  const inputCantidad = document.getElementById("modal-cantidad-devolucion");
+  if (inputCantidad) {
+    inputCantidad.value = 0;
+  }
+
+  // 2. Refrescar la tabla interna para que comience vacía
+  if (typeof inicializarGridDevolucion === "function") {
+    inicializarGridDevolucion();
+  }
+
+  // 3. Mostrar el modal
   const modal = document.getElementById("modal-devolucion");
   if (modal) modal.classList.remove("hidden");
 
   if (typeof lucide !== "undefined") lucide.createIcons();
 
-  // 🚀 Enviar el foco automáticamente al campo de código de barras
+  // 4. Limpiar el input y enviar el foco automáticamente
   const codigoInput = document.getElementById("input-codigo-barras");
   if (codigoInput) {
-    codigoInput.value = ""; // Limpia por si quedó algo anterior
+    codigoInput.value = ""; 
     setTimeout(() => {
       codigoInput.focus();
     }, 50);
@@ -764,10 +780,34 @@ function inicializarGridDevolucion() {
   }).render(contenedor);
 }
 // Cerrar modal
-function cerrarModalDevolucion() {
+window.cerrarModalDevolucion = function () {
+  // 1. Limpiar arreglo temporal y contador al cerrar
+  if (typeof itemsDevolucionTemporal !== "undefined") {
+    itemsDevolucionTemporal = [];
+  }
+
+  const inputCantidad = document.getElementById("modal-cantidad-devolucion");
+  if (inputCantidad) {
+    inputCantidad.value = 0;
+  }
+
+  // 2. Limpiar el input de código de barras
+  const codigoInput = document.getElementById("input-codigo-barras");
+  if (codigoInput) {
+    codigoInput.value = "";
+  }
+
+  // 3. Refrescar la tabla interna para dejarla vacía
+  if (typeof inicializarGridDevolucion === "function") {
+    inicializarGridDevolucion();
+  }
+
+  // 4. Ocultar el modal
   const modal = document.getElementById("modal-devolucion");
-  if (modal) modal.classList.add("hidden");
-}
+  if (modal) {
+    modal.classList.add("hidden");
+  }
+};
 
 // Función principal de búsqueda y agregado (con Supabase)
 async function procesarBusquedaYAgregar() {
@@ -784,10 +824,10 @@ async function procesarBusquedaYAgregar() {
   }
 
   try {
-    const { data, error } = await window.supabaseClient
+    // 1. Buscar el documento y su estado actual
+    const { data: docData, error: docError } = await window.supabaseClient
       .from("documento")
-      .select(
-        `
+      .select(`
         id,
         codigo_barras,
         doc_emitido,
@@ -795,13 +835,11 @@ async function procesarBusquedaYAgregar() {
         direccion,
         estado_id,
         estado:estado_id ( nombre_estado )
-      `,
-      )
+      `)
       .eq("codigo_barras", codigoBarras)
       .single();
 
-    // 1. Si el código no existe
-    if (error || !data) {
+    if (docError || !docData) {
       if (typeof mostrarToast === "function") {
         mostrarToast("El código no existe");
       } else {
@@ -812,23 +850,50 @@ async function procesarBusquedaYAgregar() {
       return;
     }
 
-    // 2. Si el estado_id es igual a 1
-    if (data.estado_id === 1) {
+    // 2. Si el estado_id es igual a 1 (Debe ser descargado antes)
+    if (docData.estado_id === 1) {
       if (typeof mostrarToast === "function") {
-        mostrarToast("El documento debe ser descargado antes de devolver ");
+        mostrarToast("El documento debe ser descargado antes de devolver");
       } else {
-        alert("El documento debe ser descargado antes de devolverr");
+        alert("El documento debe ser descargado antes de devolver");
       }
       inputCodigo.value = "";
       inputCodigo.focus();
       return;
     }
 
-    // 3. Si ya existe en la lista temporal
-    const yaExiste = itemsDevolucionTemporal.some(
-      (item) => item.id === data.id,
+    // 3. VALIDACIÓN DE GUÍA DE DEVOLUCIÓN: Consultar si el documento pertenece a una guía de tipo DEVOLUCION
+    const { data: guiaRelacion, error: guiaError } = await window.supabaseClient
+      .from("guia_documento")
+      .select(`
+        guia_id,
+        guia:guia_id ( tipo )
+      `)
+      .eq("documento_id", docData.id);
+
+    if (!guiaError && guiaRelacion && guiaRelacion.length > 0) {
+      const yaTieneDevolucion = guiaRelacion.some(item => {
+        const tipoGuia = item.guia?.tipo ? item.guia.tipo.toUpperCase().trim() : "";
+        return tipoGuia === "DEVOLUCION" || tipoGuia === "DEVOLUCIÓN";
+      });
+
+      if (yaTieneDevolucion) {
+        if (typeof mostrarToast === "function") {
+          mostrarToast("El envío fue devuelto");
+        } else {
+          alert("El envío fue devuelto");
+        }
+        inputCodigo.value = "";
+        inputCodigo.focus();
+        return;
+      }
+    }
+
+    // 4. Validar si ya existe en la lista temporal actual del modal
+    const yaExisteEnLista = itemsDevolucionTemporal.some(
+      (item) => item.id === docData.id,
     );
-    if (yaExiste) {
+    if (yaExisteEnLista) {
       if (typeof mostrarToast === "function") {
         mostrarToast("Este documento ya ha sido agregado a la lista.");
       } else {
@@ -839,14 +904,14 @@ async function procesarBusquedaYAgregar() {
       return;
     }
 
-    // Agregar al arreglo temporal
+    // 5. Si no pertenece a una devolución previa, se AGREGA al arreglo temporal con éxito
     itemsDevolucionTemporal.push({
-      id: data.id,
-      codigo_barras: data.codigo_barras,
-      doc_emitido: data.doc_emitido || "-",
-      destinatario: data.destinatario || "-",
-      direccion: data.direccion || "-",
-      nombre_estado: data.estado?.nombre_estado || "Desconocido",
+      id: docData.id,
+      codigo_barras: docData.codigo_barras,
+      doc_emitido: docData.doc_emitido || "-",
+      destinatario: docData.destinatario || "-",
+      direccion: docData.direccion || "-",
+      nombre_estado: docData.estado?.nombre_estado || "Desconocido",
     });
 
     // Actualizar cantidad superior
@@ -860,8 +925,9 @@ async function procesarBusquedaYAgregar() {
 
     inputCodigo.value = "";
     inputCodigo.focus();
+
   } catch (err) {
-    console.error("Error al consultar Supabase:", err);
+    console.error("Error al procesar la búsqueda:", err);
     alert("Ocurrió un error al procesar la búsqueda.");
   }
 }
@@ -1183,7 +1249,10 @@ window.toggleUbicacionEdicion = function (checkbox) {
       if (distSelect) {
         distSelect.innerHTML = `<option value="${itemActualEnEdicion.ubigeo_id || itemActualEnEdicion.ubigeo || itemActualEnEdicion.distrito_id || ""}">${itemActualEnEdicion.distrito || itemActualEnEdicion.ubigeo_nombre || ""}</option>`;
         distSelect.value =
-          itemActualEnEdicion.ubigeo_id || itemActualEnEdicion.ubigeo || itemActualEnEdicion.distrito_id || "";
+          itemActualEnEdicion.ubigeo_id ||
+          itemActualEnEdicion.ubigeo ||
+          itemActualEnEdicion.distrito_id ||
+          "";
         distSelect.disabled = true;
       }
     }
@@ -1217,10 +1286,12 @@ window.guardarCambiosEdicionRegistro = async function () {
     document.getElementById("input-destinatario-edicion")?.value.trim() || "";
   const direccion =
     document.getElementById("input-direccion-edicion")?.value.trim() || "";
-  
+
   // ⚖️ Conversión del peso al guardar: de gramos (ej. 50) a decimal en formato texto (ej. "0.050")
-  const pesoInput = parseFloat(document.getElementById("input-peso-edicion")?.value) || 0;
-  const pesoFinalTexto = pesoInput > 0 ? (pesoInput / 1000).toFixed(3) : "0.000";
+  const pesoInput =
+    parseFloat(document.getElementById("input-peso-edicion")?.value) || 0;
+  const pesoFinalTexto =
+    pesoInput > 0 ? (pesoInput / 1000).toFixed(3) : "0.000";
 
   // 2. Validaciones básicas obligatorias
   if (!hojaRuta) {
@@ -1240,7 +1311,10 @@ window.guardarCambiosEdicionRegistro = async function () {
   // 3. Manejar el Ubigeo según el estado del Checkbox de edición (Tu misma lógica original)
   const checkUbicacion = document.getElementById("check-editar-ubicacion");
   let ubigeoFinal =
-    itemActualEnEdicion.ubigeo_id || itemActualEnEdicion.ubigeo || itemActualEnEdicion.distrito_id || "";
+    itemActualEnEdicion.ubigeo_id ||
+    itemActualEnEdicion.ubigeo ||
+    itemActualEnEdicion.distrito_id ||
+    "";
 
   if (checkUbicacion && checkUbicacion.checked) {
     const selectDistrito = document.getElementById("input-distrito-edicion");
@@ -1323,7 +1397,6 @@ window.guardarCambiosEdicionRegistro = async function () {
         if (typeof window.listarEnviosDiarios === "function") {
           window.listarEnviosDiarios();
         }
-
       } catch (err) {
         console.error("❌ Error al actualizar el registro:", err);
         alert(
@@ -1333,7 +1406,6 @@ window.guardarCambiosEdicionRegistro = async function () {
     },
   );
 };
-
 
 window.cerrarModalEditarRegistro = function () {
   const modal = document.getElementById("modal-editar-registro");

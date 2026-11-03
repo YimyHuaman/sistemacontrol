@@ -10,7 +10,7 @@ function imprimirGuiaDevolucion(idGuia) {
 window.imprimirGuiaDevolucion = imprimirGuiaDevolucion;
 
 // Lógica principal del reporte de Devolución
-async function generarReporteGuiaDevolucion(idGuia) {
+window.generarReporteGuiaDevolucion = async function(idGuia) {
   try {
     const clienteSupabase =
       window.supabaseClient ||
@@ -21,7 +21,7 @@ async function generarReporteGuiaDevolucion(idGuia) {
       return;
     }
 
-    // Consulta adaptada a tu estructura SQL exacta
+    // Consulta adaptada a tu estructura SQL exacta (corregido dogigo_barras -> codigo_barras)
     const { data, error } = await clienteSupabase
       .from("guia_documento")
       .select(
@@ -48,6 +48,7 @@ async function generarReporteGuiaDevolucion(idGuia) {
           tipo,
           cantidad,
           fecha,
+          codigo_barras,
           sucursal:sucursal_id (
             nombre
           )
@@ -72,6 +73,7 @@ async function generarReporteGuiaDevolucion(idGuia) {
     const correlativoGuia = guiaInfo.correlativo || "1";
     const anioActual = new Date().getFullYear();
     const tipoOperacion = (guiaInfo.tipo || "devolucion").toUpperCase();
+    const codigoBarrasGuia = guiaInfo.codigo_barras || "-";
 
     // Función auxiliar para cargar el logo en Base64
     async function obtenerImagenBase64(url) {
@@ -88,7 +90,27 @@ async function generarReporteGuiaDevolucion(idGuia) {
       }
     }
 
+    // Función para generar el código de barras en Base64 con altura vertical alargada y sin texto flotante
+    function generarBarcodeBase64(texto) {
+      try {
+        const canvas = document.createElement("canvas");
+        JsBarcode(canvas, texto, {
+          format: "CODE128",
+          lineColor: "#000",
+          width: 2,
+          height: 50, // 👈 Barras altas estéticas
+          displayValue: false, // 👈 Sin texto debajo
+          margin: 2
+        });
+        return canvas.toDataURL("image/png");
+      } catch (e) {
+        console.error("Error generando barcode:", e);
+        return null;
+      }
+    }
+
     const imagenLogoBase64 = await obtenerImagenBase64("resources/images.png");
+    const imagenBarcodeBase64 = generarBarcodeBase64(codigoBarrasGuia);
 
     // Mapeo de filas transformando la fecha a formato DD-MM-YYYY
     const filasDetalle = data.map((item, index) => {
@@ -101,7 +123,6 @@ async function generarReporteGuiaDevolucion(idGuia) {
           .filter(Boolean)
           .join(", ") || "-";
 
-      // Formateo de fecha de entrega a DD-MM-YYYY
       let fechaFormateada = "-";
       if (doc.fecha_entrega) {
         const partesFecha = doc.fecha_entrega.split("T")[0].split("-");
@@ -111,7 +132,7 @@ async function generarReporteGuiaDevolucion(idGuia) {
       }
 
       const nombreEstado = estado.nombre_estado || "-";
-      const codigoBarras = doc.codigo_barras || "-";
+      const codigoBarrasDoc = doc.codigo_barras || "-";
 
       let pesoNum = parseFloat(doc.peso) || 0;
       let pesoTexto =
@@ -119,7 +140,7 @@ async function generarReporteGuiaDevolucion(idGuia) {
           ? `${pesoNum.toFixed(3)} gr`
           : `${pesoNum.toFixed(3)} kgr`;
 
-      const textoDescripcion = `Doc: ${doc.doc_emitido || "-"}\nDestinatario: ${doc.destinatario || "-"}\nDir: ${doc.direccion || "-"} - ${ubicacionCompleta}`;
+      const textoDescripcion = `Doc: ${doc.doc_emitido || "-"}\nDestinatario: ${doc.destinatario || "-"}\nDir: ${doc.direccion || "-"}\n${ubicacionCompleta}`;
 
       return [
         {
@@ -129,7 +150,7 @@ async function generarReporteGuiaDevolucion(idGuia) {
           margin: [0, 4, 0, 4],
         },
         {
-          text: codigoBarras,
+          text: codigoBarrasDoc,
           fontSize: 8,
           alignment: "center",
           margin: [2, 4, 2, 4],
@@ -146,7 +167,7 @@ async function generarReporteGuiaDevolucion(idGuia) {
           fontSize: 8,
           alignment: "center",
           margin: [0, 4, 0, 4],
-        }, // Fecha en DD-MM-YYYY
+        },
         {
           text: nombreEstado,
           fontSize: 8,
@@ -162,9 +183,11 @@ async function generarReporteGuiaDevolucion(idGuia) {
       pageMargins: [30, 30, 30, 30],
       content: [
         {
+          // Cabecera estructurada en 3 columnas
           columns: [
+            // 1. Columna Izquierda (Logo)
             {
-              width: "*",
+              width: 130,
               stack: [
                 imagenLogoBase64
                   ? {
@@ -172,79 +195,102 @@ async function generarReporteGuiaDevolucion(idGuia) {
                       width: 130,
                       margin: [0, 0, 0, 4],
                     }
-                  : { text: "Serpost", fontSize: 20, bold: true },
-                {
-                  text: "CLIENTE: CONTRALORIA GENERAL DE LA REPUBLICA",
-                  fontSize: 9,
-                  bold: true,
-                  margin: [0, 0, 0, 2],
-                },
-                {
-                  columns: [
-                    {
-                      text: `Sucursal: ${nombreSucursal}`,
-                      fontSize: 9,
-                      bold: true,
-                    },
-                    { text: `Fecha: ${fechaGuia}`, fontSize: 8, bold: true },
-                  ],
-                  margin: [0, 2, 0, 2],
-                },
-                // Se removió la línea "Tipo: DEVOLUCION" de aquí para evitar duplicidad
-                {
-                  columns: [
-                    {
-                      text: `Cantidad de Ítems: ${data.length}`,
-                      fontSize: 8,
-                      bold: true,
-                    },
-                    { text: "", fontSize: 8 },
-                  ],
-                },
-                { text: "", margin: [0, 2, 0, 2] },
-              ],
+                  : { text: "Serpost", fontSize: 20, bold: true }
+              ]
             },
+            // 2. Columna Central (Código de barras de la guía centrado)
             {
-              width: 200,
-              table: {
-                widths: ["*"],
-                body: [
-                  [
-                    {
-                      text: [
+              width: "*",
+              alignment: "center",
+              stack: [
+                imagenBarcodeBase64
+                  ? {
+                      image: imagenBarcodeBase64,
+                      width: 150,
+                      alignment: "center",
+                      margin: [0, 2, 0, 2],
+                    }
+                  : { text: codigoBarrasGuia, fontSize: 9, bold: true, alignment: "center" }
+              ]
+            },
+            // 3. Columna Derecha (Recuadro de la guía)
+            {
+              width: 180,
+              stack: [
+                {
+                  table: {
+                    widths: ["*"],
+                    body: [
+                      [
                         {
-                          text: "R.U.C. 20256136865\n",
-                          fontSize: 9,
-                          bold: true,
-                        },
-                        {
-                          text: `GUÍA DE ${tipoOperacion}\n`,
-                          fontSize: 11,
-                          bold: true,
-                          color: "#990000",
-                        },
-                        {
-                          text: `SERIE ${anioActual}    Nº ${correlativoGuia}`,
-                          fontSize: 10,
-                          bold: true,
+                          text: [
+                            {
+                              text: "R.U.C. 20256136865\n",
+                              fontSize: 9,
+                              bold: true,
+                            },
+                            {
+                              text: `GUÍA DE ${tipoOperacion}\n`,
+                              fontSize: 11,
+                              bold: true,
+                              color: "#990000",
+                            },
+                            {
+                              text: `SERIE ${anioActual}    Nº ${correlativoGuia}`,
+                              fontSize: 10,
+                              bold: true,
+                            },
+                          ],
+                          alignment: "center",
+                          margin: [5, 5, 5, 5],
                         },
                       ],
-                      alignment: "center",
-                      margin: [5, 5, 5, 5],
-                    },
-                  ],
-                ],
-              },
+                    ],
+                  },
+                },
+              ],
             },
           ],
         },
-        { text: "", margin: [0, 1] },
+        // Datos generales del cliente y sucursal con espaciado ajustado
+        {
+          stack: [
+            {
+              text: "CLIENTE: CONTRALORIA GENERAL DE LA REPUBLICA",
+              fontSize: 9,
+              bold: true,
+              margin: [0, 4, 0, 2],
+            },
+            {
+              columns: [
+                {
+                  text: `Sucursal: ${nombreSucursal}`,
+                  fontSize: 9,
+                  bold: true,
+                },
+                { text: `Fecha: ${fechaGuia}`, fontSize: 8, bold: true },
+              ],
+              margin: [0, 1, 0, 1],
+            },
+            {
+              columns: [
+                {
+                  text: `Cantidad de Ítems: ${data.length}`,
+                  fontSize: 8,
+                  bold: true,
+                },
+                { text: "", fontSize: 8 },
+              ],
+              margin: [0, 1, 0, 4],
+            },
+          ]
+        },
         {
           text: "DETALLE DE DOCUMENTOS - DEVOLUCIÓN",
           fontSize: 9,
           bold: true,
           alignment: "center",
-          margin: [0, 0, 0, 6],
+          margin: [0, 0, 0, 4],
         },
         {
           table: {
@@ -286,7 +332,7 @@ async function generarReporteGuiaDevolucion(idGuia) {
                   fontSize: 8,
                   alignment: "center",
                   fillColor: "#f0f0f0",
-                }, // Cambiado a FECHA
+                },
                 {
                   text: "ESTADO",
                   bold: true,
@@ -310,5 +356,5 @@ async function generarReporteGuiaDevolucion(idGuia) {
       "Hubo un error al generar el reporte de devolución: " + error.message,
     );
   }
-}
+};
 window.generarReporteGuiaDevolucion = generarReporteGuiaDevolucion;
