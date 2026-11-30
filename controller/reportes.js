@@ -3,6 +3,7 @@
 // ==========================================
 let chartTotalesGenerales = null;
 let chartColaboradoresFechas = null;
+let tablaMaximizada = false;
 
 function inicializarModuloReportes() {
   if (typeof lucide !== "undefined") {
@@ -10,13 +11,14 @@ function inicializarModuloReportes() {
   }
 
   inicializarGraficos();
+  actualizarCifrasConsolidado(0, 0, 0);
+  configurarBotonMaximizarTabla();
 
   // Controlar la activación del input numérico mediante el Checkbox por defecto inactivo
   const checkTotalSemanal = document.getElementById("check-total-semanal");
   const inputTotalSemanal = document.getElementById("input-total-semanal");
 
   if (checkTotalSemanal && inputTotalSemanal) {
-    // Asegurar estado inicial inactivo
     inputTotalSemanal.disabled = !checkTotalSemanal.checked;
 
     checkTotalSemanal.addEventListener("change", (e) => {
@@ -40,7 +42,7 @@ function inicializarModuloReportes() {
     btnBuscar.addEventListener("click", () => {
       const fechaDesde = document.getElementById("fecha-desde-reporte")?.value;
       const fechaHasta = document.getElementById("fecha-hasta-reporte")?.value;
-      
+
       const usarMetaManual = checkTotalSemanal ? checkTotalSemanal.checked : false;
       const valorMetaManual = inputTotalSemanal ? Number(inputTotalSemanal.value) || 0 : 0;
 
@@ -65,6 +67,118 @@ function inicializarModuloReportes() {
   }
 }
 
+function obtenerFechaFila(row, fechaFallback = "") {
+  const raw =
+    row?.fecha ??
+    row?.fecha_reparto ??
+    row?.fecha_registro ??
+    row?.created_at ??
+    fechaFallback;
+  if (!raw) return "";
+  return String(raw).slice(0, 10);
+}
+
+function generarRangoFechas(desdeStr, hastaStr) {
+  if (desdeStr === hastaStr) {
+    return [desdeStr];
+  }
+
+  const fechas = [];
+  const [y1, m1, d1] = desdeStr.split("-").map(Number);
+  const [y2, m2, d2] = hastaStr.split("-").map(Number);
+
+  const actual = new Date(Date.UTC(y1, m1 - 1, d1));
+  const fin = new Date(Date.UTC(y2, m2 - 1, d2));
+
+  while (actual <= fin) {
+    const yyyy = actual.getUTCFullYear();
+    const mm = String(actual.getUTCMonth() + 1).padStart(2, "0");
+    const dd = String(actual.getUTCDate()).padStart(2, "0");
+    fechas.push(`${yyyy}-${mm}-${dd}`);
+    actual.setUTCDate(actual.getUTCDate() + 1);
+  }
+
+  return fechas;
+}
+
+function configurarBotonMaximizarTabla() {
+  const btnMax = document.getElementById("btn-toggle-maximizar-tabla");
+  const contenedorTabla = document.getElementById("contenedor-tabla-reportes");
+  const headerFiltros = document.getElementById("header-filtros-reportes");
+  const seccionGraficos = document.getElementById("seccion-graficos-reportes");
+  const rootModulo = document.getElementById("modulo-reportes-root");
+
+  if (!btnMax || !contenedorTabla || btnMax.dataset.listenerAttached) return;
+  btnMax.dataset.listenerAttached = "true";
+
+  btnMax.addEventListener("click", () => {
+    tablaMaximizada = !tablaMaximizada;
+
+    if (tablaMaximizada) {
+      headerFiltros?.classList.add("hidden");
+      seccionGraficos?.classList.add("hidden");
+      rootModulo?.classList.remove("gap-2.5");
+      rootModulo?.classList.add("gap-0");
+      contenedorTabla.classList.remove("rounded-2xl");
+      contenedorTabla.classList.add("rounded-xl", "h-full");
+    } else {
+      headerFiltros?.classList.remove("hidden");
+      seccionGraficos?.classList.remove("hidden");
+      rootModulo?.classList.remove("gap-0");
+      rootModulo?.classList.add("gap-2.5");
+      contenedorTabla.classList.remove("rounded-xl", "h-full");
+      contenedorTabla.classList.add("rounded-2xl");
+    }
+
+    actualizarEstadoVisualBotonMaximizar();
+
+    if (!tablaMaximizada) {
+      setTimeout(() => {
+        chartTotalesGenerales?.resize();
+        chartColaboradoresFechas?.resize();
+      }, 50);
+    }
+  });
+
+  actualizarEstadoVisualBotonMaximizar();
+}
+
+function actualizarEstadoVisualBotonMaximizar() {
+  const btnMax = document.getElementById("btn-toggle-maximizar-tabla");
+  const textoBtn = document.getElementById("texto-maximizar-tabla");
+  const iconoWrap = document.getElementById("icono-maximizar-tabla");
+
+  if (!btnMax || !textoBtn || !iconoWrap) return;
+
+  if (tablaMaximizada) {
+    textoBtn.innerText = "Minimizar";
+    btnMax.title = "Minimizar tabla";
+    iconoWrap.innerHTML = `<i data-lucide="minimize-2" class="w-3 h-3"></i>`;
+  } else {
+    textoBtn.innerText = "Maximizar";
+    btnMax.title = "Maximizar tabla";
+    iconoWrap.innerHTML = `<i data-lucide="square" class="w-3 h-3"></i>`;
+  }
+
+  if (typeof lucide !== "undefined") {
+    lucide.createIcons();
+  }
+}
+
+function actualizarCifrasConsolidado(entregados, devueltos, totalEnvios = null) {
+  const numEntregados = Number(entregados) || 0;
+  const numDevueltos = Number(devueltos) || 0;
+  const numTotal = totalEnvios !== null ? Number(totalEnvios) || 0 : numEntregados + numDevueltos;
+
+  const elEntregados = document.getElementById("consolidado-entregados");
+  const elDevueltos = document.getElementById("consolidado-devueltos");
+  const elTotal = document.getElementById("consolidado-total");
+
+  if (elEntregados) elEntregados.innerText = numEntregados;
+  if (elDevueltos) elDevueltos.innerText = numDevueltos;
+  if (elTotal) elTotal.innerText = numTotal;
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   inicializarModuloReportes();
 });
@@ -72,7 +186,6 @@ document.addEventListener("DOMContentLoaded", () => {
 window.cargarReportes = inicializarModuloReportes;
 
 function inicializarGraficos() {
-  // Gráfico 1: Anillo (Consolidado General)
   const canvasTotales = document.getElementById("chartTotalesGenerales");
   if (canvasTotales) {
     if (chartTotalesGenerales) chartTotalesGenerales.destroy();
@@ -92,19 +205,51 @@ function inicializarGraficos() {
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
-          legend: { position: "bottom", labels: { boxWidth: 10, font: { size: 10 } } },
+          legend: {
+            position: "bottom",
+            labels: {
+              boxWidth: 10,
+              font: { size: 10 },
+              generateLabels: (chart) => {
+                const data = chart.data;
+                const values = data.datasets[0]?.data || [];
+                const entregadosVal = Number(values[0]) || 0;
+                const devueltosVal = Number(values[1]) || 0;
+                const totalVal = entregadosVal + devueltosVal;
+
+                const baseItems = data.labels.map((label, i) => ({
+                  text: `${label}: ${Number(values[i]) || 0}`,
+                  fillStyle: data.datasets[0].backgroundColor[i],
+                  strokeStyle: data.datasets[0].borderColor,
+                  lineWidth: data.datasets[0].borderWidth,
+                  hidden: !chart.getDataVisibility(i),
+                  index: i,
+                }));
+
+                baseItems.push({
+                  text: `Total: ${totalVal}`,
+                  fillStyle: "#e2e8f0",
+                  strokeStyle: "#cbd5e1",
+                  lineWidth: 1,
+                  hidden: false,
+                  index: -1,
+                });
+
+                return baseItems;
+              },
+            },
+          },
         },
       },
     });
   }
 
-  // Gráfico 2: Líneas / Picos (Evolución por Colaborador a lo largo de las fechas)
   const canvasColab = document.getElementById("chartColaboradoresFechas");
   if (canvasColab) {
     if (chartColaboradoresFechas) chartColaboradoresFechas.destroy();
     const ctxColab = canvasColab.getContext("2d");
     chartColaboradoresFechas = new Chart(ctxColab, {
-      type: "line", // Gráfico de líneas (picos)
+      type: "line",
       data: { labels: [], datasets: [] },
       options: {
         responsive: true,
@@ -127,6 +272,8 @@ async function consultarReportePorFechas(desde, hasta, usarMetaManual, valorMeta
 
   tablaCuerpo.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-slate-400">Consultando información...</td></tr>`;
 
+  const fechasRango = generarRangoFechas(desde, hasta);
+
   try {
     const { data, error } = await window.supabaseClient.rpc(
       "obtener_reporte_detallado",
@@ -138,19 +285,27 @@ async function consultarReportePorFechas(desde, hasta, usarMetaManual, valorMeta
 
     if (error) throw error;
 
-    if (!data || data.length === 0) {
-      tablaCuerpo.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-slate-400">No hay datos en este rango de fechas.</td></tr>`;
-      
+    const filas = Array.isArray(data) ? data : [];
+
+    if (filas.length === 0) {
+      const mensajeVacio = desde === hasta
+        ? `No hay datos para la fecha ${desde}.`
+        : `No hay datos en este rango de fechas (${desde} a ${hasta}).`;
+
+      tablaCuerpo.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-slate-400">${mensajeVacio}</td></tr>`;
+
+      actualizarCifrasConsolidado(0, 0, 0);
+
       if (chartTotalesGenerales) {
         chartTotalesGenerales.data.datasets[0].data = [0, 0];
         chartTotalesGenerales.update();
       }
-      
+
       const labelEfectividad = document.getElementById("label-efectividad-general");
       if (labelEfectividad) labelEfectividad.innerText = `Efectividad: 0%`;
 
       if (chartColaboradoresFechas) {
-        chartColaboradoresFechas.data.labels = [];
+        chartColaboradoresFechas.data.labels = fechasRango;
         chartColaboradoresFechas.data.datasets = [];
         chartColaboradoresFechas.update();
       }
@@ -161,18 +316,15 @@ async function consultarReportePorFechas(desde, hasta, usarMetaManual, valorMeta
     let sumaDevueltosGeneral = 0;
     let sumaEnviosReales = 0;
 
-    // Procesamiento para el Gráfico 2 (Evolución de Entregados por Colaborador y Fechas)
-    const fechasUnicas = [...new Set(data.map(item => item.fecha))].sort();
-    const colaboradoresUnicos = [...new Set(data.map(item => item.colaborador))];
-
-    // Colores automáticos para las líneas de los colaboradores
+    const colaboradoresUnicos = [...new Set(filas.map(item => item.colaborador))];
     const coloresPalette = ["#3b82f6", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4"];
 
     const datasetsColaboradores = colaboradoresUnicos.map((colab, index) => {
-      // Para cada fecha, buscar los entregados de este colaborador (considerando solo entregados)
-      const datosPorFecha = fechasUnicas.map(fecha => {
-        const registro = data.find(item => item.fecha === fecha && item.colaborador === colab);
-        return registro ? Number(registro.total_entregados) : 0;
+      const datosPorFecha = fechasRango.map((fecha) => {
+        const registrosDiaColab = filas.filter(
+          (item) => obtenerFechaFila(item, desde) === fecha && item.colaborador === colab
+        );
+        return registrosDiaColab.reduce((acc, r) => acc + (Number(r.total_entregados) || 0), 0);
       });
 
       return {
@@ -180,32 +332,35 @@ async function consultarReportePorFechas(desde, hasta, usarMetaManual, valorMeta
         data: datosPorFecha,
         borderColor: coloresPalette[index % coloresPalette.length],
         backgroundColor: coloresPalette[index % coloresPalette.length],
-        tension: 0.2, // Da el efecto de curvas/picos suaves
+        tension: 0.2,
         fill: false
       };
     });
 
     tablaCuerpo.innerHTML = "";
 
-    data.forEach((row) => {
-      sumaEntregadosGeneral += Number(row.total_entregados);
-      sumaDevueltosGeneral += Number(row.total_devueltos);
-      sumaEnviosReales += Number(row.total_envios);
+    filas.forEach((row) => {
+      const fechaLimpia = obtenerFechaFila(row, desde);
+      const entregadosFila = Number(row.total_entregados) || 0;
+      const devueltosFila = Number(row.total_devueltos) || 0;
+      const enviosFila = Number(row.total_envios) || (entregadosFila + devueltosFila);
 
-      // Si el check está activo, ajustamos la efectividad individual frente a la meta o cálculo proporcional
+      sumaEntregadosGeneral += entregadosFila;
+      sumaDevueltosGeneral += devueltosFila;
+      sumaEnviosReales += enviosFila;
+
       let efectividadFila = row.efectividad_porcentaje;
       if (usarMetaManual && valorMetaManual > 0) {
-        // Cálculo de efectividad basado en la meta manual frente a los entregados de la fila
-        efectividadFila = ((Number(row.total_entregados) / valorMetaManual) * 100).toFixed(2);
+        efectividadFila = ((entregadosFila / valorMetaManual) * 100).toFixed(2);
       }
 
       tablaCuerpo.innerHTML += `
         <tr class="hover:bg-slate-50 transition">
-          <td class="p-2.5 font-medium">${row.fecha}</td>
+          <td class="p-2.5 font-medium">${fechaLimpia}</td>
           <td class="p-2.5 font-semibold text-slate-800">${row.colaborador}</td>
-          <td class="p-2.5 text-center font-bold text-slate-800">${row.total_envios}</td>
-          <td class="p-2.5 text-center text-emerald-600 font-semibold">${row.total_entregados}</td>
-          <td class="p-2.5 text-center text-rose-600 font-semibold">${row.total_devueltos}</td>
+          <td class="p-2.5 text-center font-bold text-slate-800">${enviosFila}</td>
+          <td class="p-2.5 text-center text-emerald-600 font-semibold">${entregadosFila}</td>
+          <td class="p-2.5 text-center text-rose-600 font-semibold">${devueltosFila}</td>
           <td class="p-2.5 text-center">
             <span class="px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-full font-bold text-[10px]">${efectividadFila}%</span>
           </td>
@@ -213,7 +368,9 @@ async function consultarReportePorFechas(desde, hasta, usarMetaManual, valorMeta
       `;
     });
 
-    // 1. Actualizar Gráfico 1 (Consolidado General: Entregados y Devueltos)
+    const totalConsolidado = sumaEntregadosGeneral + sumaDevueltosGeneral;
+    actualizarCifrasConsolidado(sumaEntregadosGeneral, sumaDevueltosGeneral, totalConsolidado);
+
     if (chartTotalesGenerales) {
       chartTotalesGenerales.data.datasets[0].data = [
         sumaEntregadosGeneral,
@@ -222,8 +379,7 @@ async function consultarReportePorFechas(desde, hasta, usarMetaManual, valorMeta
       chartTotalesGenerales.update();
     }
 
-    // Calcular efectividad global según el checkbox
-    let divisorBase = sumaEnviosReales;
+    let divisorBase = sumaEnviosReales > 0 ? sumaEnviosReales : totalConsolidado;
     let infoMetaTexto = "";
 
     if (usarMetaManual && valorMetaManual > 0) {
@@ -241,9 +397,8 @@ async function consultarReportePorFechas(desde, hasta, usarMetaManual, valorMeta
       labelEfectividad.innerText = `Efectividad General: ${efectividadGeneral}%${infoMetaTexto}`;
     }
 
-    // 2. Actualizar Gráfico 2 (Evolución de Picos por Colaborador)
     if (chartColaboradoresFechas) {
-      chartColaboradoresFechas.data.labels = fechasUnicas;
+      chartColaboradoresFechas.data.labels = fechasRango;
       chartColaboradoresFechas.data.datasets = datasetsColaboradores;
       chartColaboradoresFechas.update();
     }

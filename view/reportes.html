@@ -1,10 +1,10 @@
 <!-- ========================================== -->
 <!-- MÓDULO DE REPARTOS Y REPORTES (HTML)       -->
 <!-- ========================================== -->
-<div class="flex flex-col h-full w-full gap-2.5 p-2 bg-slate-50 box-border overflow-hidden">
+<div id="modulo-reportes-root" class="flex flex-col h-full w-full gap-2.5 p-2 bg-slate-50 box-border overflow-hidden relative">
 
     <!-- BARRA SUPERIOR / HEADER Y FILTROS -->
-    <div class="bg-white p-3 rounded-2xl shadow-sm border border-slate-200 flex flex-col gap-2.5 flex-shrink-0">
+    <div id="header-filtros-reportes" class="bg-white p-3 rounded-2xl shadow-sm border border-slate-200 flex flex-col gap-2.5 flex-shrink-0">
         <div
             class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 pb-2 border-b border-slate-100">
             <div class="flex items-center gap-2.5">
@@ -60,8 +60,7 @@
                         class="text-[10px] font-medium text-slate-600 cursor-pointer select-none">
                         Total Envíos Semanales:
                     </label>
-                    <!-- Caja de texto con estilos dinámicos para inactivo/activo -->
-                    <input type="number" id="input-total-semanal"  
+                    <input type="number" id="input-total-semanal"
                         class="bg-slate-100 text-slate-400 text-[11px] font-bold text-center w-14 rounded border border-slate-200 px-1 py-0.5 cursor-not-allowed transition-all disabled:opacity-60">
                 </div>
 
@@ -76,20 +75,37 @@
     </div>
 
     <!-- SECCIÓN DE GRÁFICOS -->
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-2.5 flex-shrink-0">
+    <div id="seccion-graficos-reportes" class="grid grid-cols-1 lg:grid-cols-3 gap-2.5 flex-shrink-0">
 
         <!-- GRÁFICO 1: Consolidado General (Doughnut) -->
         <div class="bg-white p-3 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
-            <h3 class="text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
+            <h3 class="text-xs font-bold text-slate-700 mb-1 flex items-center justify-between gap-1">
                 <span class="flex items-center gap-1.5">
                     <i data-lucide="pie-chart" class="w-3.5 h-3.5 text-blue-500"></i>
                     Consolidado General de Envíos
                 </span>
                 <span id="label-efectividad-general"
-                    class="text-[10px] bg-blue-50 text-blue-600 px-1.5 py-0.5 rounded font-bold">Efectividad: 0%</span>
+                    class="text-[10px] bg-blue-50 text-blue-600 px-1.5 py-0.5 rounded font-bold whitespace-nowrap">Efectividad: 0%</span>
             </h3>
-            <div class="relative flex items-center justify-center h-44">
+
+            <div class="relative flex items-center justify-center h-36">
                 <canvas id="chartTotalesGenerales"></canvas>
+            </div>
+
+            <!-- Cifras del Consolidado: Entregados, Devueltos y Total -->
+            <div class="mt-2 pt-2 border-t border-slate-100 grid grid-cols-3 gap-1.5 text-center">
+                <div class="bg-emerald-50/80 border border-emerald-100 rounded-lg py-1 px-1.5">
+                    <div class="text-[10px] font-semibold text-emerald-700">Entregados</div>
+                    <div id="consolidado-entregados" class="text-xs font-extrabold text-emerald-600">0</div>
+                </div>
+                <div class="bg-rose-50/80 border border-rose-100 rounded-lg py-1 px-1.5">
+                    <div class="text-[10px] font-semibold text-rose-700">Devueltos</div>
+                    <div id="consolidado-devueltos" class="text-xs font-extrabold text-rose-600">0</div>
+                </div>
+                <div class="bg-slate-100/90 border border-slate-200 rounded-lg py-1 px-1.5">
+                    <div class="text-[10px] font-semibold text-slate-600">Total</div>
+                    <div id="consolidado-total" class="text-xs font-extrabold text-slate-800">0</div>
+                </div>
             </div>
         </div>
 
@@ -108,16 +124,29 @@
     </div>
 
     <!-- CONTENEDOR DE LA TABLA / GRID (Desglose por Fecha y Colaborador) -->
-    <div class="flex-1 flex flex-col border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-sm min-h-0">
+    <div id="contenedor-tabla-reportes"
+        class="flex-1 flex flex-col border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-sm min-h-0 transition-all">
         <div
-            class="px-3 py-2 bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-1.5">
-            <i data-lucide="table" class="w-3.5 h-3.5 text-slate-500"></i>
-            Desglose de Repartos por Fecha y Colaborador
+            class="px-3 py-2 bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700 flex items-center justify-between gap-2 flex-shrink-0">
+            <span class="flex items-center gap-1.5">
+                <i data-lucide="table" class="w-3.5 h-3.5 text-slate-500"></i>
+                Desglose de Repartos por Fecha y Colaborador
+            </span>
+
+            <!-- Botón Maximizar / Minimizar Tabla -->
+            <button type="button" id="btn-toggle-maximizar-tabla" title="Maximizar tabla"
+                class="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition flex items-center gap-1 text-[11px] font-semibold cursor-pointer shadow-2xs">
+                <span id="icono-maximizar-tabla" class="inline-flex items-center justify-center w-3.5 h-3.5">
+                    <i data-lucide="square" class="w-3 h-3"></i>
+                </span>
+                <span id="texto-maximizar-tabla">Maximizar</span>
+            </button>
         </div>
+
         <div id="wrapper-grid-table-reportes" class="flex-1 w-full h-full text-xs overflow-auto">
             <table class="w-full text-left border-collapse">
                 <thead>
-                    <tr class="border-b border-slate-200 bg-slate-50 text-[11px] text-slate-500 uppercase sticky top-0">
+                    <tr class="border-b border-slate-200 bg-slate-50 text-[11px] text-slate-500 uppercase sticky top-0 z-10">
                         <th class="p-2.5">FECHA</th>
                         <th class="p-2.5">COLABORADOR</th>
                         <th class="p-2.5 text-center">TOTAL ENVÍOS</th>

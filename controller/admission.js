@@ -611,71 +611,88 @@ function eliminarEnvioTemporal(idTemporal) {
   renderizarTablaTemporal();
 }
 // Función asíncrona principal encargada de guardar de forma definitiva la guía y sus documentos asociados en Supabase
-// Función asíncrona principal encargada de guardar de forma definitiva la guía y sus documentos asociados en Supabase
+// Bandera global o de ámbito superior para evitar ejecuciones concurrentes
+let estaGuardandoGuia = false;
+
 async function guardarGuiaYDocumentosDefinitivo() {
-  // 1. Validación: asegura que el arreglo temporal contenga al menos un envío antes de proceder
-  if (
-    typeof listaEnviosTemporal === "undefined" ||
-    !listaEnviosTemporal ||
-    listaEnviosTemporal.length === 0
-  ) {
-    if (typeof window.mostrarToast === "function") {
-      window.mostrarToast(
-        "Debe agregar al menos un envío a la lista.",
-        "error",
-      );
-    }
-    return;
-  }
+  // 🛡️ BLOQUEO 1: Si ya se está ejecutando, ignoramos clics adicionales
+  if (estaGuardandoGuia) return;
 
-  // 2. Validación y captura del campo de la Guía Física (Guía de Recepción)
-  const inputGuiaFisica = document.getElementById("input-guia-recepcion");
-  const guiaFisica = inputGuiaFisica
-    ? inputGuiaFisica.value.trim().toUpperCase()
-    : "";
-
-  if (!guiaFisica) {
-    if (typeof window.mostrarToast === "function") {
-      window.mostrarToast(
-        "Debe ingresar el número de Guía de Recepción (Guía Física).",
-        "error",
-      );
-    }
-    if (inputGuiaFisica) inputGuiaFisica.focus();
-    return;
-  }
-
-  // Validación previa de que los ítems tengan hoja de ruta en el array temporal
-  const hojasRutaUnicas = [
-    ...new Set(
-      listaEnviosTemporal.map((item) => item.hoja_ruta).filter(Boolean),
-    ),
-  ];
-
-  if (hojasRutaUnicas.length === 0) {
-    if (typeof window.mostrarToast === "function") {
-      window.mostrarToast(
-        "Los envíos de la lista deben tener una Hoja de Ruta válida.",
-        "error",
-      );
-    }
-    return;
-  }
-
-  // Busca el selector del tipo de guía; por defecto toma "admision" si no se encuentra en el DOM
-  const selectTipoGuia =
-    document.getElementById("modal-tipo-guia") ||
-    document.getElementById("input-tipo-guia");
-  const tipoGuia =
-    selectTipoGuia && selectTipoGuia.value
-      ? selectTipoGuia.value.trim().toLowerCase()
-      : "admision";
-
-  // Variables para almacenar temporalmente los IDs creados por si se requiere rollback
-  let guiaIdGenerado = null;
-  let idsDocumentosInsertados = [];
+  // Localizamos el botón de guardar en el DOM (reemplaza "btn-guardar-guia" por el ID real de tu botón)
+  const btnGuardar = document.getElementById("btn-guardar-guia");
 
   try {
+    estaGuardandoGuia = true;
+
+    // 🛡️ BLOQUEO 2: Deshabilitar visualmente el botón y cambiar texto opcionalmente
+    if (btnGuardar) {
+      btnGuardar.disabled = true;
+      btnGuardar.dataset.textoOriginal = btnGuardar.innerHTML;
+      btnGuardar.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Guardando...`;
+    }
+
+    // 1. Validación: asegura que el arreglo temporal contenga al menos un envío antes de proceder
+    if (
+      typeof listaEnviosTemporal === "undefined" ||
+      !listaEnviosTemporal ||
+      listaEnviosTemporal.length === 0
+    ) {
+      if (typeof window.mostrarToast === "function") {
+        window.mostrarToast(
+          "Debe agregar al menos un envío a la lista.",
+          "error",
+        );
+      }
+      return; // El bloque 'finally' se encargará de liberar el botón
+    }
+
+    // 2. Validación y captura del campo de la Guía Física (Guía de Recepción)
+    const inputGuiaFisica = document.getElementById("input-guia-recepcion");
+    const guiaFisica = inputGuiaFisica
+      ? inputGuiaFisica.value.trim().toUpperCase()
+      : "";
+
+    if (!guiaFisica) {
+      if (typeof window.mostrarToast === "function") {
+        window.mostrarToast(
+          "Debe ingresar el número de Guía de Recepción (Guía Física).",
+          "error",
+        );
+      }
+      if (inputGuiaFisica) inputGuiaFisica.focus();
+      return;
+    }
+
+    // Validación previa de que los ítems tengan hoja de ruta en el array temporal
+    const hojasRutaUnicas = [
+      ...new Set(
+        listaEnviosTemporal.map((item) => item.hoja_ruta).filter(Boolean),
+      ),
+    ];
+
+    if (hojasRutaUnicas.length === 0) {
+      if (typeof window.mostrarToast === "function") {
+        window.mostrarToast(
+          "Los envíos de la lista deben tener una Hoja de Ruta válida.",
+          "error",
+        );
+      }
+      return;
+    }
+
+    // Busca el selector del tipo de guía; por defecto toma "admision" si no se encuentra en el DOM
+    const selectTipoGuia =
+      document.getElementById("modal-tipo-guia") ||
+      document.getElementById("input-tipo-guia");
+    const tipoGuia =
+      selectTipoGuia && selectTipoGuia.value
+        ? selectTipoGuia.value.trim().toLowerCase()
+        : "admision";
+
+    // Variables para almacenar temporalmente los IDs creados por si se requiere rollback
+    let guiaIdGenerado = null;
+    let idsDocumentosInsertados = [];
+
     // 3. Recuperar los datos de la sesión del usuario y la sucursal activa desde el almacenamiento local
     const sesionUsuario = JSON.parse(
       sessionStorage.getItem("sesion_usuario") || "{}",
@@ -740,7 +757,7 @@ async function guardarGuiaYDocumentosDefinitivo() {
           correlativo: siguienteCorrelativo,
           cantidad: listaEnviosTemporal.length,
           sucursal_id: sucursalId,
-          guia_fisica: guiaFisica, // <--- Campo físico de la guía de recepción
+          guia_fisica: guiaFisica,
         },
       ])
       .select()
@@ -762,7 +779,7 @@ async function guardarGuiaYDocumentosDefinitivo() {
       cantidad: parseInt(item.cantidad),
       colaborador_id: colaboradorId,
       hoja_ruta: item.hoja_ruta,
-      estado_id: 1, // Mantenido por seguridad relacional si tu BD lo usa
+      estado_id: 1,
     }));
 
     // 7. Insertar los documentos en la tabla 'documento'
@@ -814,7 +831,6 @@ async function guardarGuiaYDocumentosDefinitivo() {
     // ==========================================
     listaEnviosTemporal = [];
 
-    // Llamar a tu función centralizada de limpieza si existe
     if (typeof window.limpiarModalEnvios === "function") {
       window.limpiarModalEnvios();
     } else {
@@ -834,12 +850,10 @@ async function guardarGuiaYDocumentosDefinitivo() {
       }
     }
 
-    // Cierra el modal de envíos de manera automática
     if (typeof cerrarModalEnvio === "function") {
       cerrarModalEnvio();
     }
 
-    // Refrescar listados generales de la interfaz
     if (typeof window.listarEnviosDiarios === "function") {
       await window.listarEnviosDiarios();
     }
@@ -865,6 +879,15 @@ async function guardarGuiaYDocumentosDefinitivo() {
           error.message,
         "error",
       );
+    }
+  } finally {
+    // 🔓 LIBERACIÓN: Siempre se ejecuta al terminar (con éxito o error)
+    estaGuardandoGuia = false;
+    if (btnGuardar) {
+      btnGuardar.disabled = false;
+      if (btnGuardar.dataset.textoOriginal) {
+        btnGuardar.innerHTML = btnGuardar.dataset.textoOriginal;
+      }
     }
   }
 }

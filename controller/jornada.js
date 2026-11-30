@@ -378,7 +378,8 @@ function renderizarTarjetasCarteros() {
 
   if (typeof lucide !== "undefined") lucide.createIcons();
 }
-// Reloj y verificación del límite de las 6:00 PM (18:00 hrs)
+
+// Reloj y verificación del cierre automático a las 8:00 PM (20:00 hrs)
 function verificarCierreAutomatico() {
   const ahora = new Date();
   const relojEl = document.getElementById("reloj-jornada");
@@ -386,11 +387,11 @@ function verificarCierreAutomatico() {
 
   const horaActual = ahora.getHours();
 
-  // Cambiamos de 18 (6 PM) a 19 (7 PM)
-  if (horaActual >= 19) {
+  // Cierre automático a las 20:00 hrs (8:00 PM)
+  if (horaActual >= 20) {
     const badge = document.getElementById("badge-estado-jornada");
     if (badge) {
-      badge.innerText = "Jornada Cerrada (7 PM)";
+      badge.innerText = "Jornada Cerrada (8 PM)";
       badge.className =
         "text-[11px] font-medium px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800";
     }
@@ -402,8 +403,8 @@ function verificarCierreAutomatico() {
         c.entregados = 0;
         c.devueltos = 0;
         c.total = 0; // Incluimos el total en 0 por seguridad
-        c.hora = "19:00 PM";
-        c.tipoCierre = "AUTOMATICO_7PM";
+        c.hora = "20:00";
+        c.tipoCierre = "AUTOMATICO_8PM";
         huboCambios = true;
       }
     });
