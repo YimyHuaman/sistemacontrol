@@ -408,3 +408,188 @@ async function consultarReportePorFechas(desde, hasta, usarMetaManual, valorMeta
     tablaCuerpo.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-rose-500">Error al procesar los reportes.</td></tr>`;
   }
 }
+
+// ==========================================
+// EXPORTAR REPORTE RENDERIZADO A PDF
+// ==========================================
+window.miFuncionReporte = function () {
+  const tablaCuerpo = document.getElementById("tabla-reportes-cuerpo");
+  const filasDOM = tablaCuerpo ? Array.from(tablaCuerpo.querySelectorAll("tr")) : [];
+
+  const filasDatos = filasDOM.filter((tr) => {
+    const celdas = tr.querySelectorAll("td");
+    return celdas.length >= 6;
+  });
+
+  if (filasDatos.length === 0) {
+    alert("No hay datos renderizados en la tabla para generar el reporte en PDF.");
+    return;
+  }
+
+  const fechaDesde = document.getElementById("fecha-desde-reporte")?.value || "sin_fecha";
+  const fechaHasta = document.getElementById("fecha-hasta-reporte")?.value || "sin_fecha";
+  const entregadosCons = document.getElementById("consolidado-entregados")?.innerText?.trim() || "0";
+  const devueltosCons = document.getElementById("consolidado-devueltos")?.innerText?.trim() || "0";
+  const totalCons = document.getElementById("consolidado-total")?.innerText?.trim() || "0";
+  const efectividadTexto = document.getElementById("label-efectividad-general")?.innerText?.trim() || "";
+
+  let sumaEnviosTabla = 0;
+  let sumaEntregadosTabla = 0;
+  let sumaDevueltosTabla = 0;
+
+  const cuerpoPDF = filasDatos.map((tr) => {
+    const tds = tr.querySelectorAll("td");
+    const fecha = tds[0]?.innerText?.trim() || "";
+    const colaborador = tds[1]?.innerText?.trim() || "";
+    const totalEnvios = Number(tds[2]?.innerText?.replace(/[^0-9.-]+/g, "")) || 0;
+    const entregados = Number(tds[3]?.innerText?.replace(/[^0-9.-]+/g, "")) || 0;
+    const devueltos = Number(tds[4]?.innerText?.replace(/[^0-9.-]+/g, "")) || 0;
+    const efectividad = tds[5]?.innerText?.trim() || "0%";
+
+    sumaEnviosTabla += totalEnvios;
+    sumaEntregadosTabla += entregados;
+    sumaDevueltosTabla += devueltos;
+
+    return [fecha, colaborador, String(totalEnvios), String(entregados), String(devueltos), efectividad];
+  });
+
+  const efectividadTotalTabla = sumaEnviosTabla > 0
+    ? `${((sumaEntregadosTabla / sumaEnviosTabla) * 100).toFixed(2)}%`
+    : "0%";
+
+  const filaTotales = [
+    "TOTAL",
+    "",
+    String(sumaEnviosTabla),
+    String(sumaEntregadosTabla),
+    String(sumaDevueltosTabla),
+    efectividadTotalTabla
+  ];
+
+  const nombreArchivo = `reporte_repartos_${fechaDesde}_a_${fechaHasta}.pdf`;
+
+  // 1. Si tienes jsPDF + autoTable cargados, descarga el .pdf directamente
+  const jsPDFClass = window.jspdf?.jsPDF || window.jsPDF;
+  if (jsPDFClass) {
+    const doc = new jsPDFClass({ orientation: "portrait", unit: "pt", format: "a4" });
+
+    doc.setFontSize(14);
+    doc.setFont("helvetica", "bold");
+    doc.text("Módulo de Reparto y Reportes", 40, 42);
+
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
+    doc.text(`Rango de fechas: ${fechaDesde} a ${fechaHasta}`, 40, 60);
+    if (efectividadTexto) {
+      doc.text(efectividadTexto, 40, 75);
+    }
+    doc.text(
+      `Consolidado — Entregados: ${entregadosCons} | Devueltos: ${devueltosCons} | Total: ${totalCons}`,
+      40,
+      90
+    );
+
+    if (typeof doc.autoTable === "function") {
+      doc.autoTable({
+        startY: 105,
+        head: [["FECHA", "COLABORADOR", "TOTAL ENVÍOS", "ENTREGADOS", "DEVUELTOS", "% EFECTIVIDAD"]],
+        body: [...cuerpoPDF, filaTotales],
+        styles: { fontSize: 8.5, cellPadding: 5 },
+        headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255] },
+        didParseCell: (data) => {
+          if (data.row.index === cuerpoPDF.length) {
+            data.cell.styles.fontStyle = "bold";
+            data.cell.styles.fillColor = [241, 245, 249];
+          }
+        }
+      });
+
+      doc.save(nombreArchivo);
+      return;
+    }
+  }
+
+  // 2. Fallback sin librerías externas: abre ventana formateada lista para "Guardar como PDF"
+  const escapeHTML = (str) =>
+    String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+
+  const filasHTML = [...cuerpoPDF, filaTotales]
+    .map((fila, idx) => {
+      const esTotal = idx === cuerpoPDF.length;
+      const claseExtra = esTotal ? 'style="font-weight:bold;background:#f1f5f9;"' : "";
+      return `<tr ${claseExtra}>
+        <td style="padding:6px;border:1px solid #cbd5e1;">${escapeHTML(fila[0])}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;">${escapeHTML(fila[1])}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;">${escapeHTML(fila[2])}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;color:#059669;">${escapeHTML(fila[3])}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;color:#e11d48;">${escapeHTML(fila[4])}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;">${escapeHTML(fila[5])}</td>
+      </tr>`;
+    })
+    .join("");
+
+  const ventanaPDF = window.open("", "_blank", "width=900,height=700");
+  if (!ventanaPDF) {
+    alert("Permite las ventanas emergentes del navegador para generar el PDF.");
+    return;
+  }
+
+  ventanaPDF.document.write(`
+    <!DOCTYPE html>
+    <html lang="es">
+    <head>
+      <meta charset="UTF-8" />
+      <title>${escapeHTML(nombreArchivo)}</title>
+      <style>
+        body { font-family: Arial, sans-serif; padding: 24px; color: #0f172a; }
+        h2 { margin: 0 0 6px 0; font-size: 18px; }
+        .meta { font-size: 12px; color: #475569; margin-bottom: 12px; }
+        .resumen { display: flex; gap: 12px; margin-bottom: 16px; font-size: 12px; }
+        .caja { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 12px; background: #f8fafc; }
+        table { width: 100%; border-collapse: collapse; font-size: 11px; }
+        th { background: #1e293b; color: #fff; padding: 7px 6px; border: 1px solid #1e293b; text-align: left; }
+        th.center { text-align: center; }
+        @media print {
+          body { padding: 10px; }
+        }
+      </style>
+    </head>
+    <body>
+      <h2>Módulo de Reparto y Reportes</h2>
+      <div class="meta">
+        Rango: <strong>${escapeHTML(fechaDesde)}</strong> a <strong>${escapeHTML(fechaHasta)}</strong>
+        ${efectividadTexto ? ` — <strong>${escapeHTML(efectividadTexto)}</strong>` : ""}
+      </div>
+      <div class="resumen">
+        <div class="caja">Entregados: <strong style="color:#059669;">${escapeHTML(entregadosCons)}</strong></div>
+        <div class="caja">Devueltos: <strong style="color:#e11d48;">${escapeHTML(devueltosCons)}</strong></div>
+        <div class="caja">Total: <strong>${escapeHTML(totalCons)}</strong></div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>FECHA</th>
+            <th>COLABORADOR</th>
+            <th class="center">TOTAL ENVÍOS</th>
+            <th class="center">ENTREGADOS</th>
+            <th class="center">DEVUELTOS</th>
+            <th class="center">% EFECTIVIDAD</th>
+          </tr>
+        </thead>
+        <tbody>${filasHTML}</tbody>
+      </table>
+      <script>
+        window.onload = function () {
+          setTimeout(function () {
+            window.print();
+          }, 200);
+        };
+      <\/script>
+    </body>
+    </html>
+  `);
+  ventanaPDF.document.close();
+};
