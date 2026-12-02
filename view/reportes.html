@@ -16,63 +16,115 @@
                 <div>
                     <h2 class="text-sm md:text-base font-extrabold text-slate-900 tracking-tight">Módulo de Reparto y
                         Reportes</h2>
-                    <p class="text-[11px] text-slate-500">Filtrado por fechas, gráficos de rendimiento y desglose diario
-                    </p>
+                    <p class="text-[11px] text-slate-500">Filtrado por fechas o selección múltiple de carteros, gráficos y
+                        desglose diario</p>
                 </div>
             </div>
 
-            <button id="btn-exportar-excel" onclick="miFuncionReporte()"
-                class="px-3 py-1.5 bg-emerald-50 text-emerald-700 font-semibold text-xs rounded-xl hover:bg-emerald-100 border border-emerald-200 transition flex items-center justify-center gap-1.5 shadow-sm flex-shrink-0">
-                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
-                Generar reporte
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" id="btn-exportar-excel" onclick="miFuncionReporte()"
+                    class="px-3 py-1.5 bg-emerald-50 text-emerald-700 font-semibold text-xs rounded-xl hover:bg-emerald-100 border border-emerald-200 transition flex items-center justify-center gap-1.5 shadow-sm flex-shrink-0 cursor-pointer">
+                    <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+                    Generar reporte
+                </button>
+            </div>
         </div>
 
-        <!-- FILTROS DE FECHAS Y TOTAL SEMANAL -->
+        <!-- FILTROS DE FECHAS, CARTEROS MULTI-CHECK, TOTAL SEMANAL Y BOTONES -->
         <div
-            class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200/80">
-            <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+            class="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-2 bg-slate-50/90 p-2 rounded-xl border border-slate-200/80">
+            <div class="flex flex-wrap items-center gap-2">
 
                 <!-- Input Fecha Desde -->
                 <div
-                    class="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-slate-200 shadow-sm flex-1 sm:flex-initial">
-                    <span class="text-[10px] font-medium text-slate-500 flex items-center gap-1 flex-shrink-0">
-                        <i data-lucide="calendar" class="w-3 h-3 text-slate-400"></i> Desde:
+                    class="h-8 flex items-center gap-1.5 bg-white px-2.5 rounded-lg border border-slate-200 shadow-2xs">
+                    <span class="text-[10px] font-semibold text-slate-500 flex items-center gap-1 flex-shrink-0">
+                        <i data-lucide="calendar" class="w-3 h-3 text-blue-500"></i> Desde:
                     </span>
                     <input type="date" id="fecha-desde-reporte"
-                        class="bg-transparent text-[11px] text-slate-700 focus:outline-none w-full sm:w-28 cursor-pointer">
+                        class="bg-transparent text-[11px] font-medium text-slate-700 focus:outline-none w-28 cursor-pointer">
                 </div>
 
                 <!-- Input Fecha Hasta -->
                 <div
-                    class="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-slate-200 shadow-sm flex-1 sm:flex-initial">
-                    <span class="text-[10px] font-medium text-slate-500 flex items-center gap-1 flex-shrink-0">
-                        <i data-lucide="calendar" class="w-3 h-3 text-slate-400"></i> Hasta:
+                    class="h-8 flex items-center gap-1.5 bg-white px-2.5 rounded-lg border border-slate-200 shadow-2xs">
+                    <span class="text-[10px] font-semibold text-slate-500 flex items-center gap-1 flex-shrink-0">
+                        <i data-lucide="calendar" class="w-3 h-3 text-blue-500"></i> Hasta:
                     </span>
                     <input type="date" id="fecha-hasta-reporte"
-                        class="bg-transparent text-[11px] text-slate-700 focus:outline-none w-full sm:w-28 cursor-pointer">
+                        class="bg-transparent text-[11px] font-medium text-slate-700 focus:outline-none w-28 cursor-pointer">
+                </div>
+
+                <!-- Dropdown Multi-Selección de Carteros con Checkboxes -->
+                <div id="dropdown-carteros-wrapper" class="relative">
+                    <button type="button" id="btn-dropdown-carteros"
+                        class="h-8 flex items-center justify-between gap-2 bg-white px-2.5 rounded-lg border border-slate-200 shadow-2xs hover:border-indigo-300 transition min-w-[190px] sm:min-w-[215px] cursor-pointer">
+                        <span class="flex items-center gap-1.5 truncate">
+                            <i data-lucide="users" class="w-3.5 h-3.5 text-indigo-500 flex-shrink-0"></i>
+                            <span id="texto-seleccion-carteros"
+                                class="text-[11px] font-semibold text-slate-700 truncate">
+                                Todos los carteros
+                            </span>
+                        </span>
+                        <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400 flex-shrink-0"></i>
+                    </button>
+
+                    <!-- Panel Desplegable con Checkboxes -->
+                    <div id="panel-dropdown-carteros"
+                        class="hidden absolute left-0 mt-1.5 w-64 bg-white rounded-xl shadow-lg border border-slate-200 z-30 overflow-hidden">
+                        <div
+                            class="px-2.5 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2">
+                            <label
+                                class="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer select-none">
+                                <input type="checkbox" id="check-todos-carteros" checked
+                                    class="w-3.5 h-3.5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500 cursor-pointer">
+                                <span>Todos los carteros</span>
+                            </label>
+                            <button type="button" id="btn-limpiar-carteros"
+                                class="text-[10px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer">
+                                Limpiar
+                            </button>
+                        </div>
+
+                        <div class="p-1.5 border-b border-slate-100">
+                            <input type="text" id="input-buscar-cartero-lista" placeholder="Filtrar cartero..."
+                                class="w-full text-[11px] px-2 py-1 rounded-md border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-400">
+                        </div>
+
+                        <div id="lista-checks-carteros"
+                            class="max-h-52 overflow-y-auto divide-y divide-slate-50 p-1 text-[11px]">
+                            <!-- Checkboxes de carteros cargados dinámicamente -->
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Checkbox y Caja de Texto para Total Envíos Semanales -->
                 <div
-                    class="flex items-center gap-1.5 bg-white px-2 py-1 rounded-lg border border-slate-200 shadow-sm flex-1 sm:flex-initial">
+                    class="h-8 flex items-center gap-1.5 bg-white px-2.5 rounded-lg border border-slate-200 shadow-2xs">
                     <input type="checkbox" id="check-total-semanal"
                         class="w-3.5 h-3.5 text-blue-600 rounded border-slate-300 focus:ring-blue-500 cursor-pointer">
                     <label for="check-total-semanal"
-                        class="text-[10px] font-medium text-slate-600 cursor-pointer select-none">
+                        class="text-[10px] font-semibold text-slate-600 cursor-pointer select-none whitespace-nowrap">
                         Total Envíos Semanales:
                     </label>
-                    <input type="number" id="input-total-semanal"
-                        class="bg-slate-100 text-slate-400 text-[11px] font-bold text-center w-14 rounded border border-slate-200 px-1 py-0.5 cursor-not-allowed transition-all disabled:opacity-60">
+                    <input type="number" id="input-total-semanal" min="1" step="1"
+                        class="bg-slate-100 text-slate-400 text-[11px] font-bold text-center w-16 rounded border border-slate-200 px-1 py-0.5 cursor-not-allowed transition-all disabled:opacity-60">
                 </div>
 
                 <!-- Botón Buscar -->
-                <button id="btn-buscar-fechas-reporte"
-                    class="px-3 py-1 bg-blue-600 text-white text-[11px] font-semibold rounded-lg hover:bg-blue-700 active:scale-95 transition flex items-center justify-center gap-1 shadow-sm shadow-blue-500/20 w-full sm:w-auto flex-shrink-0 cursor-pointer">
-                    <i data-lucide="search" class="w-3 h-3"></i> Buscar
+                <button type="button" id="btn-buscar-fechas-reporte"
+                    class="h-8 px-3.5 bg-blue-600 text-white text-[11px] font-semibold rounded-lg hover:bg-blue-700 active:scale-95 transition flex items-center justify-center gap-1.5 shadow-sm shadow-blue-500/20 flex-shrink-0 cursor-pointer">
+                    <i data-lucide="search" class="w-3.5 h-3.5"></i> Buscar
                 </button>
 
             </div>
+
+            <!-- Botón Generar Reporte Pasajes -->
+            <button type="button" id="btn-generar-reporte-pasajes" onclick="generarReportePasajes()"
+                class="h-8 px-3 bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 active:scale-95 text-[11px] font-bold rounded-lg transition flex items-center justify-center gap-1.5 shadow-2xs flex-shrink-0 cursor-pointer">
+                <i data-lucide="ticket" class="w-3.5 h-3.5 text-amber-600"></i>
+                Generar reporte pasajes
+            </button>
         </div>
     </div>
 
@@ -81,34 +133,47 @@
 
         <!-- GRÁFICO 1: Consolidado General (Doughnut) -->
         <div class="bg-white p-3 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
-            <h3 class="text-xs font-bold text-slate-700 mb-1 flex items-center justify-between gap-1">
-                <span class="flex items-center gap-1.5">
-                    <i data-lucide="pie-chart" class="w-3.5 h-3.5 text-blue-500"></i>
-                    Consolidado General de Envíos
-                </span>
+            <div class="flex items-start justify-between gap-1 mb-1">
+                <h3 class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <i data-lucide="pie-chart" class="w-3.5 h-3.5 text-blue-500 flex-shrink-0"></i>
+                    <span>Consolidado General</span>
+                </h3>
                 <span id="label-efectividad-general"
-                    class="text-[10px] bg-blue-50 text-blue-600 px-1.5 py-0.5 rounded font-bold whitespace-nowrap">Efectividad:
-                    0%</span>
-            </h3>
+                    class="text-[10px] bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded font-bold text-right leading-tight">
+                    Efectividad: 0%
+                </span>
+            </div>
 
-            <div class="relative flex items-center justify-center h-36">
+            <div class="relative flex items-center justify-center h-32">
                 <canvas id="chartTotalesGenerales"></canvas>
             </div>
 
-            <!-- Cifras del Consolidado: Entregados, Devueltos y Total -->
-            <div class="mt-2 pt-2 border-t border-slate-100 grid grid-cols-3 gap-1.5 text-center">
-                <div class="bg-emerald-50/80 border border-emerald-100 rounded-lg py-1 px-1.5">
-                    <div class="text-[10px] font-semibold text-emerald-700">Entregados</div>
+            <!-- Cifras del Consolidado: Entregados, Devueltos, Intentos y Total -->
+            <div class="mt-2 pt-2 border-t border-slate-100 grid grid-cols-4 gap-1 text-center">
+                <div class="bg-emerald-50/80 border border-emerald-100 rounded-lg py-1 px-1">
+                    <div class="text-[9px] font-semibold text-emerald-700">Entregados</div>
                     <div id="consolidado-entregados" class="text-xs font-extrabold text-emerald-600">0</div>
                 </div>
-                <div class="bg-rose-50/80 border border-rose-100 rounded-lg py-1 px-1.5">
-                    <div class="text-[10px] font-semibold text-rose-700">Devueltos</div>
+                <div class="bg-rose-50/80 border border-rose-100 rounded-lg py-1 px-1">
+                    <div class="text-[9px] font-semibold text-rose-700">Devueltos</div>
                     <div id="consolidado-devueltos" class="text-xs font-extrabold text-rose-600">0</div>
                 </div>
-                <div class="bg-slate-100/90 border border-slate-200 rounded-lg py-1 px-1.5">
-                    <div class="text-[10px] font-semibold text-slate-600">Total</div>
+                <div class="bg-amber-50/80 border border-amber-100 rounded-lg py-1 px-1">
+                    <div class="text-[9px] font-semibold text-amber-800">Intentos</div>
+                    <div id="consolidado-intentos" class="text-xs font-extrabold text-amber-700">0</div>
+                </div>
+                <div class="bg-slate-100/90 border border-slate-200 rounded-lg py-1 px-1">
+                    <div class="text-[9px] font-semibold text-slate-600">Total</div>
                     <div id="consolidado-total" class="text-xs font-extrabold text-slate-800">0</div>
                 </div>
+            </div>
+
+            <!-- Resumen Meta Semanal (visible al activar Total Envíos Semanales) -->
+            <div id="resumen-meta-semanal"
+                class="hidden mt-1.5 bg-indigo-50/70 border border-indigo-100 rounded-lg px-2 py-1 text-[10px] text-indigo-900 flex items-center justify-between gap-1">
+                <span>Meta: <strong id="meta-semanal-valor">0</strong></span>
+                <span>Entregado: <strong id="meta-semanal-avance-pct">0%</strong></span>
+                <span>Restante: <strong id="meta-semanal-restante">0</strong></span>
             </div>
         </div>
 
@@ -151,11 +216,12 @@
                 <thead>
                     <tr
                         class="border-b border-slate-200 bg-slate-50 text-[11px] text-slate-500 uppercase sticky top-0 z-10">
-                        <th class="p-2.5">FECHA</th>
+                        <th class="p-2.5">FECHA Y HORA</th>
                         <th class="p-2.5">COLABORADOR</th>
                         <th class="p-2.5 text-center">TOTAL ENVÍOS</th>
                         <th class="p-2.5 text-center">ENTREGADOS</th>
                         <th class="p-2.5 text-center">DEVUELTOS</th>
+                        <th class="p-2.5 text-center">INTENTOS</th>
                         <th class="p-2.5 text-center">% EFECTIVIDAD</th>
                     </tr>
                 </thead>
