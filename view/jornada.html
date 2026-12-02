@@ -5,12 +5,14 @@
 
     <!-- SECCIÓN ESTÁTICA (Cabecera + Buscador fijos arriba) -->
     <div class="flex-shrink-0 space-y-3 bg-slate-50 pb-2 z-10">
-        
+
         <!-- Cabecera del Módulo -->
-        <div class="bg-white p-3 rounded-xl shadow-sm border border-slate-200 flex items-center justify-between gap-3 flex-wrap">
+        <div
+            class="bg-white p-3 rounded-xl shadow-sm border border-slate-200 flex items-center justify-between gap-3 flex-wrap">
             <div class="flex-shrink-0">
                 <h2 class="text-base font-bold text-slate-800">Cierre de Jornada - Carteros</h2>
-                <p class="text-[11px] text-slate-500">Gestión diaria de entregas y devoluciones (Cierre automático 8:00 PM)</p>
+                <p class="text-[11px] text-slate-500">Gestión diaria de entregas y devoluciones (Cierre automático 8:00
+                    PM)</p>
             </div>
 
             <!-- Reloj y Estado del Sistema en tiempo real -->
@@ -19,21 +21,32 @@
                     <p class="text-[10px] font-semibold text-slate-400 uppercase">Hora Sistema</p>
                     <p id="reloj-jornada" class="text-xs font-mono font-bold text-slate-700">--:--:--</p>
                 </div>
-                <span id="badge-estado-jornada" class="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800">
+                <span id="badge-estado-jornada"
+                    class="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800">
                     Jornada Abierta
                 </span>
             </div>
         </div>
 
-        <!-- Barra de búsqueda rápida -->
-        <div class="flex items-center justify-between">
-            <div class="relative w-full max-w-xs">
-                <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-                    <i data-lucide="search" class="w-4 h-4 text-slate-400"></i>
-                </span>
-                <input type="text" id="input-buscar-cartero" oninput="filtrarCarteros()"
-                    placeholder="Buscar cartero por nombre..."
-                    class="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none transition shadow-xs">
+        <!-- Barra de búsqueda rápida + Botón de Paquetes Devueltos -->
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 flex-1 min-w-[240px]">
+                <div class="relative w-full max-w-xs">
+                    <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
+                        <i data-lucide="search" class="w-4 h-4 text-slate-400"></i>
+                    </span>
+                    <input type="text" id="input-buscar-cartero" oninput="filtrarCarteros()"
+                        placeholder="Buscar cartero por nombre..."
+                        class="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none transition shadow-xs">
+                </div>
+
+                <button type="button" onclick="abrirModalPaquetesDevueltos()"
+                    class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 hover:border-rose-600 rounded-lg text-xs font-semibold transition shadow-xs shrink-0 cursor-pointer">
+                    <i data-lucide="package-x" class="w-3.5 h-3.5"></i>
+                    <span>Paquetes Devueltos</span>
+                    <span id="badge-total-devueltos-barra"
+                        class="bg-rose-100 text-rose-800 text-[10px] font-bold px-1.5 py-0.2 rounded-full">0</span>
+                </button>
             </div>
         </div>
 
@@ -52,51 +65,210 @@
 
 
 <!-- ========================================== -->
-<!-- MODAL DE RENDICIÓN DE CARTERO (COMPACTO) -->
+<!-- MODAL DE RENDICIÓN DE CARTERO (CON TABLA)  -->
 <!-- ========================================== -->
 <div id="modal-rendicion"
-    class="fixed inset-0 bg-slate-900/50 hidden backdrop-blur-sm flex items-center justify-center p-3 z-50">
-    <div class="bg-white rounded-xl shadow-xl max-w-xs w-full p-4 relative border border-slate-100">
+    class="fixed inset-0 bg-slate-900/50 hidden backdrop-blur-sm items-center justify-center p-3 z-50">
+    <div
+        class="bg-white rounded-xl shadow-xl max-w-md w-full p-4 relative border border-slate-200 max-h-[92vh] flex flex-col">
 
         <!-- Cabecera compacta -->
-        <h3 class="text-xs font-bold text-slate-800 mb-0.5" id="modal-titulo-cartero">Rendición de Cartero</h3>
-        <p class="text-[10px] text-slate-500 mb-3">Ingresa el balance de envíos para este cierre.</p>
+        <div class="flex items-start justify-between gap-2 pb-2 mb-2 border-b border-slate-100">
+            <div>
+                <h3 class="text-xs font-bold text-slate-800 leading-tight" id="modal-titulo-cartero">Rendición de
+                    Cartero</h3>
+                <p class="text-[10px] text-slate-500 mt-0.5">Total asignados = Entregados + códigos en tabla.</p>
+            </div>
+            <button type="button" id="btn-cerrar-modal-rendicion" onclick="cerrarModalRendicion()"
+                aria-label="Cerrar modal"
+                class="text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md text-sm leading-none px-1.5 py-0.5 transition">&times;</button>
+        </div>
 
-        <form id="form-rendicion" onsubmit="guardarRendicionCartero(event)">
+        <form id="form-rendicion" onsubmit="guardarRendicionCartero(event)" class="overflow-y-auto pr-0.5 space-y-2.5">
             <input type="hidden" id="input-cartero-id">
 
-            <!-- Campo Entregados -->
-            <div class="mb-2.5">
-                <label class="block text-[10px] font-semibold text-slate-700 mb-0.5">Envíos Entregados</label>
-                <input type="number" id="input-entregados" min="0" required oninput="calcularTotalModal()"
-                    class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+            <!-- 1. Entregados -->
+            <div>
+                <div class="flex justify-between items-center mb-1">
+                    <label for="input-entregados" class="text-[11px] font-semibold text-slate-700">Envíos
+                        Entregados</label>
+                    <span
+                        class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full"
+                        id="count-entregados">0</span>
+                </div>
+                <input type="number" id="input-entregados" min="0" step="1" required
+                    onkeydown="bloquearEnterEnEntregados(event)"
+                    oninput="actualizarContadorEntregados(); calcularTotalModal();"
+                    class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none"
                     placeholder="Ej. 18">
             </div>
 
-            <!-- Campo Devueltos -->
-            <div class="mb-2.5">
-                <label class="block text-[10px] font-semibold text-slate-700 mb-0.5">Envíos Devueltos</label>
-                <input type="number" id="input-devueltos" min="0" required oninput="calcularTotalModal()"
-                    class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                    placeholder="Ej. 2">
+            <!-- 2 y 3. Ingreso de códigos (Devueltos e Intentos) - Lectora de barras -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <!-- Devueltos -->
+                <div class="bg-rose-50/40 border border-rose-100 rounded-lg p-2">
+                    <div class="flex justify-between items-center mb-1">
+                        <label for="input-codigo-devuelto"
+                            class="text-[10px] font-semibold text-rose-800">Devueltos</label>
+                        <span class="text-[10px] font-bold text-rose-700 bg-rose-100 px-1.5 py-0.2 rounded"
+                            id="count-devueltos">0</span>
+                    </div>
+                    <div class="flex gap-1">
+                        <input type="text" id="input-codigo-devuelto" maxlength="20" autocomplete="off"
+                            autocorrect="off" autocapitalize="characters" spellcheck="false"
+                            oninput="formatearInputCodigo(this)" onkeydown="manejarEnterCodigo(event, 'devueltos')"
+                            class="w-full bg-white border border-rose-200 rounded-md px-2 py-1 text-[11px] font-mono uppercase tracking-wide focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                            placeholder="Escanear máx. 20">
+                        <button type="button" onclick="agregarCodigo('devueltos')" title="Agregar devuelto"
+                            class="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-md transition shrink-0">+</button>
+                    </div>
+                </div>
+
+                <!-- Intentos de Entrega -->
+                <div class="bg-amber-50/40 border border-amber-100 rounded-lg p-2">
+                    <div class="flex justify-between items-center mb-1">
+                        <label for="input-codigo-intento" class="text-[10px] font-semibold text-amber-800">Intentos de
+                            Entrega</label>
+                        <span class="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.2 rounded"
+                            id="count-intentos">0</span>
+                    </div>
+                    <div class="flex gap-1">
+                        <input type="text" id="input-codigo-intento" maxlength="20" autocomplete="off" autocorrect="off"
+                            autocapitalize="characters" spellcheck="false" oninput="formatearInputCodigo(this)"
+                            onkeydown="manejarEnterCodigo(event, 'intentos')"
+                            class="w-full bg-white border border-amber-200 rounded-md px-2 py-1 text-[11px] font-mono uppercase tracking-wide focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                            placeholder="Escanear máx. 20">
+                        <button type="button" onclick="agregarCodigo('intentos')" title="Agregar intento"
+                            class="px-2 py-1 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-md transition shrink-0">+</button>
+                    </div>
+                </div>
             </div>
 
-            <!-- Resumen Total compacto -->
-            <div
-                class="bg-slate-50 px-2.5 py-2 rounded-lg mb-3 flex justify-between items-center border border-slate-200">
-                <span class="text-[10px] text-slate-600 font-medium">Total Asignados:</span>
-                <span class="text-xs font-bold text-blue-600" id="label-total-modal">0</span>
+            <!-- Tabla de Códigos Registrados (Devueltos + Intentos) -->
+            <div>
+                <div class="flex justify-between items-center mb-1">
+                    <span class="text-[10px] font-semibold text-slate-700">Detalle de Códigos Registrados</span>
+                    <span class="text-[10px] text-slate-400" id="count-total-codigos">0 códigos</span>
+                </div>
+                <div class="border border-slate-200 rounded-lg overflow-hidden">
+                    <div class="max-h-36 overflow-y-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead class="bg-slate-50 border-b border-slate-200 sticky top-0">
+                                <tr class="text-[10px] font-semibold text-slate-600">
+                                    <th class="py-1.5 px-2 w-8">#</th>
+                                    <th class="py-1.5 px-2">Código</th>
+                                    <th class="py-1.5 px-2">Estado</th>
+                                    <th class="py-1.5 px-2 text-right w-10">Quitar</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tabla-codigos-rendicion" class="divide-y divide-slate-100 text-[11px]">
+                                <tr>
+                                    <td colspan="4" class="py-3 px-2 text-center text-[10px] text-slate-400">
+                                        Aún no hay códigos de devueltos ni intentos agregados.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
 
-            <!-- Botones de Acción compactos -->
-            <div class="flex justify-end gap-1.5 pt-2 border-t border-slate-100">
-                <button type="button" onclick="cerrarModalRendicion()"
-                    class="px-3 py-1 text-[11px] text-slate-600 hover:bg-slate-100 rounded-lg font-medium transition">Cancelar</button>
-                <button type="submit"
-                    class="px-3.5 py-1 text-[11px] bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition shadow-sm">Guardar
-                    Cierre</button>
+            <!-- Aviso / Error -->
+            <p id="mensaje-modal-rendicion"
+                class="hidden text-[10px] text-rose-700 bg-rose-50 border border-rose-200 rounded-md px-2.5 py-1.5"></p>
+
+            <!-- Resumen Total -->
+            <div class="bg-blue-50/60 px-3 py-2 rounded-lg flex justify-between items-center border border-blue-100">
+                <span class="text-[11px] text-slate-700 font-semibold">Total Asignados:</span>
+                <span class="text-sm font-bold text-blue-600" id="label-total-modal">0</span>
+            </div>
+
+            <!-- Botones con spinner en Guardar Cierre -->
+            <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button type="button" id="btn-cancelar-rendicion" onclick="cerrarModalRendicion()"
+                    class="px-3 py-1.5 text-[11px] text-slate-600 hover:bg-slate-100 rounded-lg font-medium transition disabled:opacity-50 disabled:cursor-not-allowed">Cancelar</button>
+                <button type="submit" id="btn-guardar-rendicion"
+                    class="px-4 py-1.5 text-[11px] bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition shadow-sm inline-flex items-center justify-center gap-1.5 min-w-[110px] disabled:opacity-75 disabled:cursor-not-allowed">
+                    <svg id="spinner-guardar-rendicion" class="hidden animate-spin h-3.5 w-3.5 text-white"
+                        xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4">
+                        </circle>
+                        <path class="opacity-75" fill="currentColor"
+                            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
+                        </path>
+                    </svg>
+                    <span id="texto-guardar-rendicion">Guardar Cierre</span>
+                </button>
             </div>
         </form>
+
+    </div>
+</div>
+
+<!-- ========================================== -->
+<!-- MODAL DE TODOS LOS PAQUETES DEVUELTOS      -->
+<!-- ========================================== -->
+<div id="modal-paquetes-devueltos"
+    class="fixed inset-0 bg-slate-900/50 hidden backdrop-blur-sm items-center justify-center p-3 z-50">
+    <div class="bg-white rounded-xl shadow-xl max-w-2xl w-full p-4 relative border border-slate-200 max-h-[88vh] flex flex-col">
+
+        <!-- Cabecera -->
+        <div class="flex items-start justify-between gap-2 pb-2.5 mb-3 border-b border-slate-100">
+            <div>
+                <h3 class="text-xs font-bold text-slate-800 leading-tight flex items-center gap-1.5">
+                    <i data-lucide="package-x" class="w-4 h-4 text-rose-600"></i>
+                    <span>Envíos Devueltos</span>
+                </h3>
+                <p class="text-[10px] text-slate-500 mt-0.5">Listado de paquetes registrados con estado devuelto.</p>
+            </div>
+            <button type="button" onclick="cerrarModalPaquetesDevueltos()" aria-label="Cerrar modal"
+                class="text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md text-sm leading-none px-1.5 py-0.5 transition">&times;</button>
+        </div>
+
+        <!-- Filtro rápido dentro del modal -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5">
+            <div class="relative flex-1">
+                <span class="absolute inset-y-0 left-0 flex items-center pl-2.5 pointer-events-none">
+                    <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400"></i>
+                </span>
+                <input type="text" id="input-buscar-devuelto" oninput="filtrarTablaDevueltos()"
+                    placeholder="Filtrar por código o nombre de cartero..."
+                    class="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] focus:ring-2 focus:ring-rose-500 focus:bg-white focus:outline-none transition">
+            </div>
+            <div class="flex items-center gap-2 text-[10px] shrink-0">
+                <span id="contador-modal-devueltos"
+                    class="font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg">0 devueltos</span>
+            </div>
+        </div>
+
+        <!-- Tabla scrollable -->
+        <div class="border border-slate-200 rounded-lg overflow-hidden flex-1 min-h-0">
+            <div class="max-h-80 overflow-y-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead class="bg-slate-50 border-b border-slate-200 sticky top-0 z-10">
+                        <tr class="text-[10px] font-semibold text-slate-600">
+                            <th class="py-2 px-2.5 w-10">#</th>
+                            <th class="py-2 px-2.5">Código</th>
+                            <th class="py-2 px-2.5">Cartero</th>
+                            <th class="py-2 px-2.5">Fecha / Hora</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabla-todos-devueltos" class="divide-y divide-slate-100 text-[11px]">
+                        <tr>
+                            <td colspan="4" class="py-6 px-3 text-center text-[11px] text-slate-400">
+                                Cargando paquetes devueltos...
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Pie -->
+        <div class="flex justify-end pt-3 mt-3 border-t border-slate-100">
+            <button type="button" onclick="cerrarModalPaquetesDevueltos()"
+                class="px-3.5 py-1.5 text-[11px] bg-slate-800 hover:bg-slate-900 text-white font-semibold rounded-lg transition">Cerrar</button>
+        </div>
 
     </div>
 </div>
