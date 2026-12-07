@@ -255,7 +255,6 @@ function parsearTimestampPeru(texto) {
   if (/(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(iso)) {
     iso = iso.replace(/([+-]\d{2})$/, "$1:00");
   } else {
-    // Si la cadena viene sin offset desde timestamptz en UTC, asume UTC para convertir a Lima (-05:00)
     iso = `${iso}Z`;
   }
 
@@ -396,15 +395,29 @@ function normalizarNombreColaborador(val) {
     .toLowerCase();
 }
 
-// Completa la hora individual de descargo en hora Perú desde la tabla `entregas` por colaborador y fecha
+function obtenerIntentosFila(row) {
+  if (!row || typeof row !== "object") return 0;
+  const valor =
+    row.intentos ??
+    row.total_intentos ??
+    row.total_intento ??
+    row.intento ??
+    0;
+  return Number(valor) || 0;
+}
+
+// Completa la hora individual de descargo y los `intentos` desde `entregas` en hora Perú
 async function completarHorasDescargoDesdeEntregas(clienteSupabase, filas, desde, hasta) {
   if (!clienteSupabase || !Array.isArray(filas) || filas.length === 0) return filas;
 
-  const filasSinHora = filas.filter((r) => !/\d{2}:\d{2}/.test(formatearFechaHoraDDMMYYYY(r, desde)));
-  if (filasSinHora.length === 0) return filas;
+  const necesitaComplemento = filas.some(
+    (r) =>
+      !/\d{2}:\d{2}/.test(formatearFechaHoraDDMMYYYY(r, desde)) ||
+      (r.intentos === undefined && r.total_intentos === undefined)
+  );
+  if (!necesitaComplemento) return filas;
 
   try {
-    // Rango UTC ampliado para cubrir medianoche/tarde en Lima (UTC-5)
     const inicioUtc = `${desde}T00:00:00Z`;
     const finUtc = `${hasta}T23:59:59.999Z`;
 
@@ -437,8 +450,8 @@ async function completarHorasDescargoDesdeEntregas(clienteSupabase, filas, desde
       });
     }
 
-    // Mapa "fechaPeru||identificadorColaborador" -> Date de descargo de ese colaborador en ese día
     const mapaDescargo = new Map();
+    const mapaIntentos = new Map();
 
     entregasData.forEach((ent) => {
       const dtPeru = parsearTimestampPeru(ent.fecha);
@@ -447,6 +460,7 @@ async function completarHorasDescargoDesdeEntregas(clienteSupabase, filas, desde
       const fechaPeruIso = obtenerFechaIsoPeru(dtPeru);
       const colabIdStr = String(ent.colaborador_id ?? "").trim();
       const colabNombreNorm = nombrePorId.get(colabIdStr) || "";
+      const intentosEnt = Number(ent.intentos) || 0;
 
       const llaves = [];
       if (colabIdStr) llaves.push(`${fechaPeruIso}||id:${colabIdStr}`);
@@ -457,16 +471,11 @@ async function completarHorasDescargoDesdeEntregas(clienteSupabase, filas, desde
         if (!prev || dtPeru.getTime() > prev.getTime()) {
           mapaDescargo.set(k, dtPeru);
         }
+        mapaIntentos.set(k, (mapaIntentos.get(k) || 0) + intentosEnt);
       });
     });
 
-    if (mapaDescargo.size === 0) return filas;
-
     return filas.map((fila) => {
-      if (/\d{2}:\d{2}/.test(formatearFechaHoraDDMMYYYY(fila, desde))) {
-        return fila;
-      }
-
       const fechaIso = obtenerFechaIsoFila(fila, desde);
       const colabNombreNorm = normalizarNombreColaborador(fila.colaborador);
       const colabIdFila = String(
@@ -477,15 +486,28 @@ async function completarHorasDescargoDesdeEntregas(clienteSupabase, filas, desde
         (colabIdFila ? mapaDescargo.get(`${fechaIso}||id:${colabIdFila}`) : null) ||
         (colabNombreNorm ? mapaDescargo.get(`${fechaIso}||nom:${colabNombreNorm}`) : null);
 
-      if (!dtEncontrado) return fila;
+      const intentosDesdeEntregas =
+        (colabIdFila ? mapaIntentos.get(`${fechaIso}||id:${colabIdFila}`) : undefined) ??
+        (colabNombreNorm ? mapaIntentos.get(`${fechaIso}||nom:${colabNombreNorm}`) : undefined);
 
-      return {
-        ...fila,
-        fecha_hora_descargo: formatearDatePeruDDMMYYYYHHmm(dtEncontrado),
-      };
+      const filaActualizada = { ...fila };
+
+      if (!/\d{2}:\d{2}/.test(formatearFechaHoraDDMMYYYY(filaActualizada, desde)) && dtEncontrado) {
+        filaActualizada.fecha_hora_descargo = formatearDatePeruDDMMYYYYHHmm(dtEncontrado);
+      }
+
+      if (
+        filaActualizada.intentos === undefined &&
+        filaActualizada.total_intentos === undefined &&
+        intentosDesdeEntregas !== undefined
+      ) {
+        filaActualizada.intentos = intentosDesdeEntregas;
+      }
+
+      return filaActualizada;
     });
   } catch (err) {
-    console.warn("No se pudieron obtener las horas individuales de entregas:", err);
+    console.warn("No se pudieron obtener las horas o intentos individuales de entregas:", err);
     return filas;
   }
 }
@@ -813,7 +835,7 @@ async function consultarReportePorFechas(
       const fechaHoraVisible = formatearFechaHoraDDMMYYYY(row, desde);
       const entregadosFila = Number(row.total_entregados) || 0;
       const devueltosFila = Number(row.total_devueltos) || 0;
-      const intentosFila = Number(row.total_intentos ?? row.intentos) || 0;
+      const intentosFila = obtenerIntentosFila(row);
       const totalFila = entregadosFila + devueltosFila + intentosFila;
       const enviosFila = Number(row.total_envios) || totalFila;
 
@@ -927,185 +949,83 @@ window.miFuncionReporte = function () {
   const devueltosCons = document.getElementById("consolidado-devueltos")?.innerText?.trim() || "0";
   const intentosCons = document.getElementById("consolidado-intentos")?.innerText?.trim() || "0";
   const totalCons = document.getElementById("consolidado-total")?.innerText?.trim() || "0";
-  const efectividadTexto = document.getElementById("label-efectividad-general")?.innerText?.trim() || "";
+  const efectividadTexto =
+    document.getElementById("label-efectividad-general")?.innerText?.trim() || "Efectividad: 0%";
 
-  let sumaEnviosTabla = 0;
-  let sumaEntregadosTabla = 0;
-  let sumaDevueltosTabla = 0;
-  let sumaIntentosTabla = 0;
-
-  const cuerpoPDF = filasDatos.map((tr) => {
-    const tds = tr.querySelectorAll("td");
-    const fechaHora = tds[0]?.innerText?.trim() || "";
-    const colaborador = tds[1]?.innerText?.trim() || "";
-    const totalEnvios = Number(tds[2]?.innerText?.replace(/[^0-9.-]+/g, "")) || 0;
-    const entregados = Number(tds[3]?.innerText?.replace(/[^0-9.-]+/g, "")) || 0;
-    const devueltos = Number(tds[4]?.innerText?.replace(/[^0-9.-]+/g, "")) || 0;
-    const intentos = Number(tds[5]?.innerText?.replace(/[^0-9.-]+/g, "")) || 0;
-    const efectividad = tds[6]?.innerText?.trim() || "0%";
-
-    sumaEnviosTabla += totalEnvios;
-    sumaEntregadosTabla += entregados;
-    sumaDevueltosTabla += devueltos;
-    sumaIntentosTabla += intentos;
-
-    return [
-      fechaHora,
-      colaborador,
-      String(totalEnvios),
-      String(entregados),
-      String(devueltos),
-      String(intentos),
-      efectividad,
-    ];
-  });
-
-  const baseTotalTabla = sumaEntregadosTabla + sumaDevueltosTabla + sumaIntentosTabla;
-  const efectividadTotalTabla =
-    baseTotalTabla > 0
-      ? `${((sumaEntregadosTabla / baseTotalTabla) * 100).toFixed(2)}%`
-      : "0%";
-
-  const filaTotales = [
-    "TOTAL",
-    "",
-    String(sumaEnviosTabla),
-    String(sumaEntregadosTabla),
-    String(sumaDevueltosTabla),
-    String(sumaIntentosTabla),
-    efectividadTotalTabla,
-  ];
-
-  const nombreArchivo = `reporte_repartos_${fechaDesde.replace(/\//g, "-")}_a_${fechaHasta.replace(/\//g, "-")}.pdf`;
-
-  const jsPDFClass = window.jspdf?.jsPDF || window.jsPDF;
-  if (jsPDFClass) {
-    const doc = new jsPDFClass({ orientation: "portrait", unit: "pt", format: "a4" });
-
-    doc.setFontSize(14);
-    doc.setFont("helvetica", "bold");
-    doc.text("Módulo de Reparto y Reportes", 40, 42);
-
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
-    doc.text(`Rango de fechas: ${fechaDesde} a ${fechaHasta} | Cartero(s): ${carteroFiltroPDF}`, 40, 60);
-    if (efectividadTexto) {
-      doc.text(efectividadTexto, 40, 75);
-    }
-    doc.text(
-      `Consolidado — Entregados: ${entregadosCons} | Devueltos: ${devueltosCons} | Intentos: ${intentosCons} | Total: ${totalCons}`,
-      40,
-      90
-    );
-
-    if (typeof doc.autoTable === "function") {
-      doc.autoTable({
-        startY: 105,
-        head: [["FECHA Y HORA", "COLABORADOR", "TOTAL ENVÍOS", "ENTREGADOS", "DEVUELTOS", "INTENTOS", "% EFECTIVIDAD"]],
-        body: [...cuerpoPDF, filaTotales],
-        styles: { fontSize: 8, cellPadding: 4.5 },
-        headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255] },
-        didParseCell: (data) => {
-          if (data.row.index === cuerpoPDF.length) {
-            data.cell.styles.fontStyle = "bold";
-            data.cell.styles.fillColor = [241, 245, 249];
-          }
-        },
-      });
-
-      doc.save(nombreArchivo);
-      return;
-    }
-  }
-
-  const escapeHTML = (str) =>
-    String(str ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
-
-  const filasHTML = [...cuerpoPDF, filaTotales]
-    .map((fila, idx) => {
-      const esTotal = idx === cuerpoPDF.length;
-      const claseExtra = esTotal ? 'style="font-weight:bold;background:#f1f5f9;"' : "";
-      return `<tr ${claseExtra}>
-        <td style="padding:6px;border:1px solid #cbd5e1;">${escapeHTML(fila[0])}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;">${escapeHTML(fila[1])}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;">${escapeHTML(fila[2])}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;color:#059669;">${escapeHTML(fila[3])}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;color:#e11d48;">${escapeHTML(fila[4])}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;color:#b45309;">${escapeHTML(fila[5])}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;">${escapeHTML(fila[6])}</td>
-      </tr>`;
+  const filasHTML = filasDatos
+    .map((tr) => {
+      const c = Array.from(tr.querySelectorAll("td")).map((td) => td.innerText.trim());
+      return `
+        <tr>
+          <td>${c[0] || ""}</td>
+          <td>${c[1] || ""}</td>
+          <td style="text-align:center;">${c[2] || "0"}</td>
+          <td style="text-align:center;">${c[3] || "0"}</td>
+          <td style="text-align:center;">${c[4] || "0"}</td>
+          <td style="text-align:center;">${c[5] || "0"}</td>
+          <td style="text-align:center;">${c[6] || "0%"}</td>
+        </tr>
+      `;
     })
     .join("");
 
-  const ventanaPDF = window.open("", "_blank", "width=900,height=700");
-  if (!ventanaPDF) {
-    alert("Permite las ventanas emergentes del navegador para generar el PDF.");
+  const ventanaImpresion = window.open("", "_blank", "width=900,height=650");
+  if (!ventanaImpresion) {
+    alert("Permite las ventanas emergentes para exportar el reporte en PDF.");
     return;
   }
 
-  ventanaPDF.document.write(`
+  ventanaImpresion.document.write(`
     <!DOCTYPE html>
     <html lang="es">
     <head>
       <meta charset="UTF-8" />
-      <title>${escapeHTML(nombreArchivo)}</title>
+      <title>Reporte de Entregas (${fechaDesde} - ${fechaHasta})</title>
       <style>
-        body { font-family: Arial, sans-serif; padding: 24px; color: #0f172a; }
-        h2 { margin: 0 0 6px 0; font-size: 18px; }
-        .meta { font-size: 12px; color: #475569; margin-bottom: 12px; }
-        .resumen { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; font-size: 12px; }
-        .caja { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 12px; background: #f8fafc; }
+        body { font-family: Arial, sans-serif; font-size: 12px; color: #1e293b; margin: 24px; }
+        h1 { font-size: 16px; margin: 0 0 4px 0; }
+        .meta { font-size: 11px; color: #475569; margin-bottom: 14px; }
+        .resumen { display: flex; gap: 16px; margin-bottom: 14px; font-size: 11px; }
+        .resumen div { background: #f8fafc; border: 1px solid #e2e8f0; padding: 6px 10px; border-radius: 6px; }
         table { width: 100%; border-collapse: collapse; font-size: 11px; }
-        th { background: #1e293b; color: #fff; padding: 7px 6px; border: 1px solid #1e293b; text-align: left; }
-        th.center { text-align: center; }
-        @media print {
-          body { padding: 10px; }
-        }
+        th, td { border: 1px solid #cbd5e1; padding: 6px 8px; }
+        th { background: #f1f5f9; text-align: left; }
+        @media print { body { margin: 10px; } }
       </style>
     </head>
     <body>
-      <h2>Módulo de Reparto y Reportes</h2>
-      <div class="meta">
-        Rango: <strong>${escapeHTML(fechaDesde)}</strong> a <strong>${escapeHTML(fechaHasta)}</strong>
-        — Cartero(s): <strong>${escapeHTML(carteroFiltroPDF)}</strong>
-        ${efectividadTexto ? ` — <strong>${escapeHTML(efectividadTexto)}</strong>` : ""}
-      </div>
+      <h1>Reporte de Entregas y Rendición</h1>
+      <div class="meta">Rango: ${fechaDesde} al ${fechaHasta} | Carteros: ${carteroFiltroPDF} | ${efectividadTexto}</div>
       <div class="resumen">
-        <div class="caja">Entregados: <strong style="color:#059669;">${escapeHTML(entregadosCons)}</strong></div>
-        <div class="caja">Devueltos: <strong style="color:#e11d48;">${escapeHTML(devueltosCons)}</strong></div>
-        <div class="caja">Intentos: <strong style="color:#b45309;">${escapeHTML(intentosCons)}</strong></div>
-        <div class="caja">Total: <strong>${escapeHTML(totalCons)}</strong></div>
+        <div><b>Entregados:</b> ${entregadosCons}</div>
+        <div><b>Devueltos:</b> ${devueltosCons}</div>
+        <div><b>Intentos:</b> ${intentosCons}</div>
+        <div><b>Total:</b> ${totalCons}</div>
       </div>
       <table>
         <thead>
           <tr>
-            <th>FECHA Y HORA</th>
-            <th>COLABORADOR</th>
-            <th class="center">TOTAL ENVÍOS</th>
-            <th class="center">ENTREGADOS</th>
-            <th class="center">DEVUELTOS</th>
-            <th class="center">INTENTOS</th>
-            <th class="center">% EFECTIVIDAD</th>
+            <th>Fecha / Hora</th>
+            <th>Colaborador</th>
+            <th style="text-align:center;">Total Envíos</th>
+            <th style="text-align:center;">Entregados</th>
+            <th style="text-align:center;">Devueltos</th>
+            <th style="text-align:center;">Intentos</th>
+            <th style="text-align:center;">Efectividad</th>
           </tr>
         </thead>
         <tbody>${filasHTML}</tbody>
       </table>
       <script>
         window.onload = function () {
-          setTimeout(function () {
-            window.print();
-          }, 200);
+          window.print();
         };
-      <\/script>
+      </script>
     </body>
     </html>
   `);
-  ventanaPDF.document.close();
+  ventanaImpresion.document.close();
 };
-
 // ==========================================
 // GENERAR REPORTE DE PASAJES
 // ==========================================

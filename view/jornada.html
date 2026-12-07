@@ -63,7 +63,6 @@
 
 </div>
 
-
 <!-- ========================================== -->
 <!-- MODAL DE RENDICIÓN DE CARTERO (CON TABLA)  -->
 <!-- ========================================== -->
@@ -114,11 +113,13 @@
                             id="count-devueltos">0</span>
                     </div>
                     <div class="flex gap-1">
-                        <input type="text" id="input-codigo-devuelto" maxlength="20" autocomplete="off"
-                            autocorrect="off" autocapitalize="characters" spellcheck="false"
-                            oninput="formatearInputCodigo(this)" onkeydown="manejarEnterCodigo(event, 'devueltos')"
+                        <input type="text" id="input-codigo-devuelto" maxlength="20" pattern="[A-Z0-9]{1,20}"
+                            inputmode="latin-prose" autocomplete="off" autocorrect="off" autocapitalize="characters"
+                            spellcheck="false"
+                            oninput="this.value = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20); formatearInputCodigo(this);"
+                            onkeydown="manejarEnterCodigo(event, 'devueltos')"
                             class="w-full bg-white border border-rose-200 rounded-md px-2 py-1 text-[11px] font-mono uppercase tracking-wide focus:ring-2 focus:ring-rose-500 focus:outline-none"
-                            placeholder="Escanear máx. 20">
+                            placeholder="A-Z, 0-9 (máx. 20)">
                         <button type="button" onclick="agregarCodigo('devueltos')" title="Agregar devuelto"
                             class="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-md transition shrink-0">+</button>
                     </div>
@@ -133,11 +134,13 @@
                             id="count-intentos">0</span>
                     </div>
                     <div class="flex gap-1">
-                        <input type="text" id="input-codigo-intento" maxlength="20" autocomplete="off" autocorrect="off"
-                            autocapitalize="characters" spellcheck="false" oninput="formatearInputCodigo(this)"
+                        <input type="text" id="input-codigo-intento" maxlength="20" pattern="[A-Z0-9]{1,20}"
+                            inputmode="latin-prose" autocomplete="off" autocorrect="off" autocapitalize="characters"
+                            spellcheck="false"
+                            oninput="this.value = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20); formatearInputCodigo(this);"
                             onkeydown="manejarEnterCodigo(event, 'intentos')"
                             class="w-full bg-white border border-amber-200 rounded-md px-2 py-1 text-[11px] font-mono uppercase tracking-wide focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                            placeholder="Escanear máx. 20">
+                            placeholder="A-Z, 0-9 (máx. 20)">
                         <button type="button" onclick="agregarCodigo('intentos')" title="Agregar intento"
                             class="px-2 py-1 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-md transition shrink-0">+</button>
                     </div>
@@ -272,3 +275,4 @@
 
     </div>
 </div>
+
