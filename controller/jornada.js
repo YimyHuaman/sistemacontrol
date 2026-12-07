@@ -5,8 +5,7 @@ let textoBusquedaFiltro = "";
 
 const MAX_CARACTERES_CODIGO = 20;
 let codigosDevueltos = []; // Objetos: { codigo: string, desdeSede: boolean }
-let codigosIntentos = [];  // Strings: string
-
+let codigosIntentos = []; // Strings: string
 
 // Llamada automáticamente por el router al abrir "jornada"
 window.cargarMensajeros = async function () {
@@ -113,16 +112,19 @@ async function obtenerCarterosDesdeSupabase() {
         });
       }
 
-      const entregados = estaCerrado && entregaHoy ? (entregaHoy.entregados ?? 0) : 0;
-      const intentos = estaCerrado && entregaHoy ? (entregaHoy.intentos ?? 0) : 0;
+      const entregados =
+        estaCerrado && entregaHoy ? (entregaHoy.entregados ?? 0) : 0;
+      const intentos =
+        estaCerrado && entregaHoy ? (entregaHoy.intentos ?? 0) : 0;
       const devueltos = tieneSoloDejoEnSede
         ? codigosSedeCartero.length
         : entregaHoy
           ? (entregaHoy.devueltos ?? 0)
           : 0;
-      const total = estaCerrado && entregaHoy
-        ? (entregaHoy.total ?? entregados + devueltos + intentos)
-        : devueltos;
+      const total =
+        estaCerrado && entregaHoy
+          ? (entregaHoy.total ?? entregados + devueltos + intentos)
+          : devueltos;
 
       return {
         id: item.id,
@@ -188,7 +190,9 @@ function renderizarTarjetasCarteros() {
     const intentos = c.intentos ?? 0;
     const total = c.total ?? entregados + devueltos + intentos;
     const tieneSedePendiente =
-      !estaCerrado && Array.isArray(c.codigosDejoEnSede) && c.codigosDejoEnSede.length > 0;
+      !estaCerrado &&
+      Array.isArray(c.codigosDejoEnSede) &&
+      c.codigosDejoEnSede.length > 0;
 
     contenedor.innerHTML += `
       <div class="bg-white p-2 rounded-xl shadow-xs border ${estaCerrado ? "bg-slate-50/70 border-slate-200 opacity-80" : "border-slate-200 hover:border-red-300"} transition flex flex-col justify-between h-full text-center">
@@ -352,13 +356,14 @@ function limpiarCamposModalRendicion() {
 }
 
 function obtenerCodigosDevueltosPlano() {
-  return (Array.isArray(codigosDevueltos) ? codigosDevueltos : []).map((item) =>
-    typeof item === "string"
-      ? item.trim().toUpperCase().slice(0, MAX_CARACTERES_CODIGO)
-      : String(item?.codigo || "")
-          .trim()
-          .toUpperCase()
-          .slice(0, MAX_CARACTERES_CODIGO),
+  return (Array.isArray(codigosDevueltos) ? codigosDevueltos : []).map(
+    (item) =>
+      typeof item === "string"
+        ? item.trim().toUpperCase().slice(0, MAX_CARACTERES_CODIGO)
+        : String(item?.codigo || "")
+            .trim()
+            .toUpperCase()
+            .slice(0, MAX_CARACTERES_CODIGO),
   );
 }
 
@@ -830,51 +835,18 @@ async function guardarRendicionCartero(e) {
 
 let listaTodosDevueltos = [];
 
-async function obtenerPaquetesDevueltos(soloHoy = false) {
-  const sb = obtenerClienteSupabaseJornada();
-  let query = sb
-    .from("detalle_entregas")
-    .select(
-      `
-      id,
-      entrega_id,
-      colaborador_id,
-      codigo,
-      estado,
-      fecha,
-      colaborador:colaborador_id (nombres)
-    `,
-    )
-    .in("estado", ["DEVUELTO", "NO_ENTREGADO"])
-    .order("fecha", { ascending: false });
-
-  if (soloHoy) {
-    const hoyInicio = new Date();
-    hoyInicio.setHours(0, 0, 0, 0);
-    query = query.gte("fecha", hoyInicio.toISOString());
-  }
-
-  const { data, error } = await query;
-  if (error) throw error;
-
-  return (data || []).map((item) => {
-    const nombreCartero =
-      item.colaborador?.nombres ||
-      (Array.isArray(carterosJornada)
-        ? carterosJornada.find(
-            (c) => String(c.id) === String(item.colaborador_id),
-          )?.nombre
-        : "") ||
-      `ID #${item.colaborador_id}`;
-
-    return {
-      ...item,
-      nombreCartero,
-      colaborador_nombre: nombreCartero,
-      origen_texto: item.estado === "NO_ENTREGADO" ? "Dejó en sede" : "Cierre",
-    };
-  });
+function obtenerClienteSupabaseListaDevueltos() {
+  return (
+    (typeof obtenerClienteSupabase === "function" &&
+      obtenerClienteSupabase()) ||
+    window.supabaseClient ||
+    window.supabase ||
+    (typeof supabase !== "undefined" ? supabase : null)
+  );
 }
+
+
+
 
 async function actualizarContadorBarraDevueltos() {
   const badge = document.getElementById("badge-total-devueltos-barra");
@@ -885,6 +857,14 @@ async function actualizarContadorBarraDevueltos() {
     badge.innerText = devueltosHoy.length;
   } catch (err) {
     console.warn("No se pudo actualizar contador de devueltos:", err);
+  }
+}
+
+function cerrarModalPaquetesDevueltos() {
+  const modal = document.getElementById("modal-paquetes-devueltos");
+  if (modal) {
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
   }
 }
 
@@ -904,7 +884,7 @@ async function abrirModalPaquetesDevueltos() {
   if (tbody) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="4" class="py-6 px-3 text-center text-[11px] text-slate-400">
+        <td colspan="5" class="py-6 px-3 text-center text-[11px] text-slate-400">
           Consultando paquetes devueltos...
         </td>
       </tr>
@@ -919,7 +899,7 @@ async function abrirModalPaquetesDevueltos() {
     if (tbody) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="4" class="py-5 px-3 text-center text-[11px] text-rose-600">
+          <td colspan="5" class="py-5 px-3 text-center text-[11px] text-rose-600">
             Error al cargar los paquetes devueltos.
           </td>
         </tr>
@@ -928,12 +908,74 @@ async function abrirModalPaquetesDevueltos() {
   }
 }
 
-function cerrarModalPaquetesDevueltos() {
-  const modal = document.getElementById("modal-paquetes-devueltos");
-  if (modal) {
-    modal.classList.add("hidden");
-    modal.classList.remove("flex");
+async function obtenerPaquetesDevueltos(soloHoy = false) {
+  const sb = obtenerClienteSupabaseListaDevueltos();
+  if (!sb) {
+    throw new Error("No se encontró el cliente de Supabase.");
   }
+
+  let query = sb
+    .from("detalle_entregas")
+    .select("id, entrega_id, colaborador_id, codigo, estado, fecha")
+    .order("fecha", { ascending: false });
+
+  if (soloHoy) {
+    const hoyInicio = new Date();
+    hoyInicio.setHours(0, 0, 0, 0);
+    query = query.gte("fecha", hoyInicio.toISOString());
+  }
+
+  const { data, error } = await query;
+  if (error) throw error;
+
+  const filas = Array.isArray(data) ? data : [];
+  if (filas.length === 0) return [];
+
+  const mapaNombres = new Map(
+    (Array.isArray(carterosJornada) ? carterosJornada : []).map((c) => [
+      String(c.id),
+      c.nombre,
+    ]),
+  );
+
+  const idsFaltantes = [
+    ...new Set(
+      filas
+        .map((r) => r.colaborador_id)
+        .filter(
+          (id) =>
+            id !== null &&
+            id !== undefined &&
+            !mapaNombres.has(String(id)),
+        ),
+    ),
+  ];
+
+  if (idsFaltantes.length > 0) {
+    const { data: colabsData, error: errorColabs } = await sb
+      .from("colaborador")
+      .select("id, nombres")
+      .in("id", idsFaltantes);
+
+    if (!errorColabs && Array.isArray(colabsData)) {
+      colabsData.forEach((col) => {
+        mapaNombres.set(String(col.id), col.nombres);
+      });
+    }
+  }
+
+  return filas.map((item) => {
+    const nombreCartero =
+      mapaNombres.get(String(item.colaborador_id)) ||
+      `ID #${item.colaborador_id ?? "-"}`;
+
+    return {
+      ...item,
+      nombreCartero,
+      colaborador_nombre: nombreCartero,
+      estadoTexto: item.estado || "SIN ESTADO",
+    };
+  });
 }
 
 function filtrarTablaDevueltos() {
@@ -949,7 +991,8 @@ function filtrarTablaDevueltos() {
   const filtrados = listaTodosDevueltos.filter(
     (item) =>
       (item.codigo || "").toLowerCase().includes(texto) ||
-      (item.nombreCartero || "").toLowerCase().includes(texto),
+      (item.nombreCartero || "").toLowerCase().includes(texto) ||
+      (item.estadoTexto || "").toLowerCase().includes(texto),
   );
 
   renderizarTablaDevueltos(filtrados);
@@ -960,7 +1003,7 @@ function renderizarTablaDevueltos(filas) {
   const contador = document.getElementById("contador-modal-devueltos");
 
   if (contador) {
-    contador.innerText = `${filas.length} ${filas.length === 1 ? "devuelto" : "devueltos"}`;
+    contador.innerText = `${filas.length} ${filas.length === 1 ? "paquete" : "paquetes"}`;
   }
 
   if (!tbody) return;
@@ -968,8 +1011,8 @@ function renderizarTablaDevueltos(filas) {
   if (!filas || filas.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="4" class="py-6 px-3 text-center text-[11px] text-slate-400">
-          No hay envíos devueltos para mostrar.
+        <td colspan="5" class="py-6 px-3 text-center text-[11px] text-slate-400">
+          No hay paquetes para mostrar.
         </td>
       </tr>
     `;
@@ -981,7 +1024,8 @@ function renderizarTablaDevueltos(filas) {
       const fechaObj = item.fecha ? new Date(item.fecha) : null;
       const fechaTexto =
         fechaObj && !Number.isNaN(fechaObj.getTime())
-          ? fechaObj.toLocaleString([], {
+          ? fechaObj.toLocaleString("es-PE", {
+              timeZone: "America/Lima",
               day: "2-digit",
               month: "2-digit",
               year: "numeric",
@@ -991,16 +1035,23 @@ function renderizarTablaDevueltos(filas) {
           : "-";
 
       return `
-        <tr class="hover:bg-rose-50/30 transition">
+        <tr class="hover:bg-slate-50 transition">
           <td class="py-1.5 px-2.5 text-[10px] text-slate-400 font-medium">${index + 1}</td>
-          <td class="py-1.5 px-2.5 font-mono text-[11px] font-bold text-rose-700">${item.codigo}</td>
+          <td class="py-1.5 px-2.5 font-mono text-[11px] font-bold text-slate-800">${item.codigo}</td>
           <td class="py-1.5 px-2.5 text-[11px] text-slate-700 font-medium">${item.nombreCartero}</td>
+          <td class="py-1.5 px-2.5">
+            <span class="inline-block text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">${item.estadoTexto}</span>
+          </td>
           <td class="py-1.5 px-2.5 text-[10px] text-slate-500">${fechaTexto}</td>
         </tr>
       `;
     })
     .join("");
 }
+
+
+
+
 
 // ==========================================
 // MODAL "DEJÓ EN SEDE" (PISTOLEO = NO ENTREGADO -> DEVUELTOS)
@@ -1137,13 +1188,18 @@ window.abrirModalDejoEnSede = async function (carteroId) {
     : null;
 
   if (!cartero || cartero.estado === "cerrado") {
-    notificarJornada("No se encontró la información del cartero o ya está cerrado.", "error");
+    notificarJornada(
+      "No se encontró la información del cartero o ya está cerrado.",
+      "error",
+    );
     return;
   }
 
   estadoModalSede = {
     carteroId: cartero.id,
-    codigos: Array.isArray(cartero.codigosDejoEnSede) ? [...cartero.codigosDejoEnSede] : [],
+    codigos: Array.isArray(cartero.codigosDejoEnSede)
+      ? [...cartero.codigosDejoEnSede]
+      : [],
   };
 
   const subtitulo = document.getElementById("sede-subtitulo-cartero");
@@ -1166,7 +1222,9 @@ window.abrirModalDejoEnSede = async function (carteroId) {
   if (sb) {
     const codigosBD = await consultarCodigosSedeHoy(sb, cartero.id);
     if (codigosBD.length > 0) {
-      estadoModalSede.codigos = [...new Set([...estadoModalSede.codigos, ...codigosBD])];
+      estadoModalSede.codigos = [
+        ...new Set([...estadoModalSede.codigos, ...codigosBD]),
+      ];
       renderizarListaCodigosSede();
     }
   }
@@ -1200,7 +1258,8 @@ window.agregarCodigoSedeDesdeInput = function () {
 
   if (estadoModalSede.codigos.includes(codigo)) {
     if (msg) {
-      msg.className = "text-[10px] text-amber-600 font-medium mt-1 min-h-[14px]";
+      msg.className =
+        "text-[10px] text-amber-600 font-medium mt-1 min-h-[14px]";
       msg.innerText = `El código "${codigo}" ya fue pistoleado en esta lista.`;
     }
     input.select();
@@ -1212,7 +1271,8 @@ window.agregarCodigoSedeDesdeInput = function () {
   input.focus();
 
   if (msg) {
-    msg.className = "text-[10px] text-emerald-600 font-medium mt-1 min-h-[14px]";
+    msg.className =
+      "text-[10px] text-emerald-600 font-medium mt-1 min-h-[14px]";
     msg.innerText = `Agregado "${codigo}" a Devueltos.`;
   }
 
@@ -1296,7 +1356,9 @@ window.guardarEnviosDejadosEnSede = async function () {
     hoyInicio.setHours(0, 0, 0, 0);
 
     const cartero = Array.isArray(carterosJornada)
-      ? carterosJornada.find((item) => String(item.id) === String(estadoModalSede.carteroId))
+      ? carterosJornada.find(
+          (item) => String(item.id) === String(estadoModalSede.carteroId),
+        )
       : null;
 
     const sb = obtenerClienteSupabaseJornada();

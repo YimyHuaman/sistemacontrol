@@ -1026,256 +1026,126 @@ window.miFuncionReporte = function () {
   `);
   ventanaImpresion.document.close();
 };
+
 // ==========================================
 // GENERAR REPORTE DE PASAJES
 // ==========================================
-window.generarReportePasajes = async function () {
+window.generarReportePasajes = function () {
+  const tablaCuerpo = document.getElementById("tabla-reportes-cuerpo");
+  const filasDOM = tablaCuerpo ? Array.from(tablaCuerpo.querySelectorAll("tr")) : [];
+
+  const filasDatos = filasDOM.filter((tr) => {
+    const celdas = tr.querySelectorAll("td");
+    return celdas.length >= 7;
+  });
+
+  if (filasDatos.length === 0) {
+    alert("Primero busca un rango de fechas o cartero(s) para generar el reporte de pasajes.");
+    return;
+  }
+
   const fechaDesdeRaw = document.getElementById("fecha-desde-reporte")?.value || "";
   const fechaHastaRaw = document.getElementById("fecha-hasta-reporte")?.value || "";
+  const fechaDesde = fechaDesdeRaw ? formatearSoloFechaDDMMYYYY(fechaDesdeRaw) : "sin_fecha";
+  const fechaHasta = fechaHastaRaw ? formatearSoloFechaDDMMYYYY(fechaHastaRaw) : "sin_fecha";
 
-  if (!fechaDesdeRaw || !fechaHastaRaw) {
-    alert("Por favor selecciona las fechas 'Desde' y 'Hasta' para generar el reporte de pasajes.");
-    return;
-  }
+  const seleccionCarteros = obtenerCarterosSeleccionados();
+  const carteroFiltro = seleccionCarteros
+    ? seleccionCarteros.join(", ")
+    : "Todos los carteros";
 
-  if (fechaDesdeRaw > fechaHastaRaw) {
-    alert("La fecha 'Desde' no puede ser mayor que la fecha 'Hasta'.");
-    return;
-  }
-
-  const clienteSupabase =
-    typeof obtenerClienteSupabase === "function"
-      ? obtenerClienteSupabase()
-      : window.supabaseClient ||
-        window.supabase ||
-        (typeof supabase !== "undefined" ? supabase : null);
-
-  if (!clienteSupabase) {
-    alert("No se encontró conexión con Supabase para generar el reporte de pasajes.");
-    return;
-  }
-
-  const fechasRango =
-    typeof generarRangoFechas === "function"
-      ? generarRangoFechas(fechaDesdeRaw, fechaHastaRaw)
-      : [fechaDesdeRaw];
-  const fechaDesdeFmt = formatearSoloFechaDDMMYYYY(fechaDesdeRaw);
-  const fechaHastaFmt = formatearSoloFechaDDMMYYYY(fechaHastaRaw);
-
-  const seleccionCarteros =
-    typeof obtenerCarterosSeleccionados === "function"
-      ? obtenerCarterosSeleccionados()
-      : null;
-
-  const normalizar = (v) =>
-    String(v || "")
-      .trim()
-      .replace(/\s+/g, " ")
-      .toLowerCase();
-
-  const setFiltroCarteros = Array.isArray(seleccionCarteros)
-    ? new Set(seleccionCarteros.map((n) => normalizar(n)))
-    : null;
-
-  const evaluarPasaje = (entregados) => {
-    const n = Number(entregados) || 0;
-    if (n === 0) return "no";
-    if (n >= 15) return "si";
-    return "quiza";
-  };
-
-  try {
-    const { data: mensajerosData, error: errMensajeros } = await clienteSupabase
-      .from("colaborador")
-      .select("id, nombres")
-      .eq("cargo", "MENSAJERO")
-      .order("nombres", { ascending: true });
-
-    if (errMensajeros) throw errMensajeros;
-
-    const { data: rpcData, error: errRpc } = await clienteSupabase.rpc(
-      "obtener_reporte_detallado",
-      {
-        p_desde: fechaDesdeRaw,
-        p_hasta: fechaHastaRaw,
-      }
-    );
-
-    if (errRpc) throw errRpc;
-
-    const filasRpc = Array.isArray(rpcData) ? rpcData : [];
-    const mapaEntregados = new Map();
-    const nombresEnRpc = new Map();
-
-    filasRpc.forEach((item) => {
-      const colabOrig = String(item.colaborador || "").trim();
-      const colabNorm = normalizar(colabOrig);
-      if (!colabNorm) return;
-
-      nombresEnRpc.set(colabNorm, colabOrig);
-      const fechaIso =
-        typeof obtenerFechaIsoFila === "function"
-          ? obtenerFechaIsoFila(item, fechaDesdeRaw)
-          : String(item.fecha || fechaDesdeRaw).slice(0, 10);
-      const entregados = Number(item.total_entregados) || 0;
-      const clave = `${fechaIso}||${colabNorm}`;
-      mapaEntregados.set(clave, (mapaEntregados.get(clave) || 0) + entregados);
-    });
-
-    const mapaMensajeros = new Map();
-    (mensajerosData || []).forEach((m) => {
-      const nom = String(m.nombres || "").trim();
-      const norm = normalizar(nom);
-      if (!norm) return;
-      if (setFiltroCarteros && !setFiltroCarteros.has(norm)) return;
-      mapaMensajeros.set(norm, nom);
-    });
-
-    if (mapaMensajeros.size === 0) {
-      nombresEnRpc.forEach((nom, norm) => {
-        if (setFiltroCarteros && !setFiltroCarteros.has(norm)) return;
-        mapaMensajeros.set(norm, nom);
-      });
-    }
-
-    const listaMensajeros = Array.from(mapaMensajeros.entries());
-    if (listaMensajeros.length === 0) {
-      alert("No hay mensajeros disponibles para generar el reporte de pasajes.");
-      return;
-    }
-
-    const escapeHTML = (str) =>
-      String(str ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
-
-    const estiloCelda = (estado) => {
-      if (estado === "si") return "color:#059669;font-weight:600;";
-      if (estado === "quiza") return "color:#b45309;font-weight:600;";
-      return "color:#e11d48;font-weight:600;";
+  const registrosPasajes = filasDatos.map((tr) => {
+    const tds = tr.querySelectorAll("td");
+    return {
+      fechaHora: tds[0]?.innerText?.trim() || "",
+      colaborador: tds[1]?.innerText?.trim() || "",
+      totalEnvios: Number(tds[2]?.innerText?.replace(/[^0-9.-]+/g, "")) || 0,
+      entregados: Number(tds[3]?.innerText?.replace(/[^0-9.-]+/g, "")) || 0,
     };
+  });
 
-    const encabezadosFechasHTML = fechasRango
-      .map(
-        (fechaIso) => `
-        <th class="th-fecha">
-          <div class="texto-vertical">${escapeHTML(formatearSoloFechaDDMMYYYY(fechaIso))}</div>
-        </th>`
-      )
-      .join("");
+  const escapeHTML = (str) =>
+    String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
 
-    const filasHTML = listaMensajeros
-      .map(([colabNorm, colabNombre]) => {
-        const celdasDias = fechasRango
-          .map((fechaIso) => {
-            const entregadosDia = mapaEntregados.get(`${fechaIso}||${colabNorm}`) || 0;
-            const estado = evaluarPasaje(entregadosDia);
-            return `<td class="celda-estado" style="${estiloCelda(estado)}">${escapeHTML(estado)}</td>`;
-          })
-          .join("");
+  const filasHTML = registrosPasajes
+    .map(
+      (r) => `
+      <tr>
+        <td style="padding:6px;border:1px solid #cbd5e1;">${escapeHTML(r.fechaHora)}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;">${escapeHTML(r.colaborador)}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;">${r.totalEnvios}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;color:#059669;">${r.entregados}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;text-align:right;color:#64748b;">________</td>
+      </tr>`
+    )
+    .join("");
 
-        return `
-          <tr>
-            <td class="celda-cartero">${escapeHTML(colabNombre)}</td>
-            ${celdasDias}
-          </tr>`;
-      })
-      .join("");
+  const totalJornadas = registrosPasajes.length;
+  const totalEnviosSum = registrosPasajes.reduce((acc, r) => acc + r.totalEnvios, 0);
+  const totalEntregadosSum = registrosPasajes.reduce((acc, r) => acc + r.entregados, 0);
 
-    const ventanaPasajes = window.open("", "_blank", "width=1150,height=720");
-    if (!ventanaPasajes) {
-      alert("Permite las ventanas emergentes del navegador para generar el reporte de pasajes.");
-      return;
-    }
-
-    ventanaPasajes.document.write(`
-      <!DOCTYPE html>
-      <html lang="es">
-      <head>
-        <meta charset="UTF-8" />
-        <title>reporte_pasajes_${escapeHTML(fechaDesdeFmt.replace(/\//g, "-"))}_a_${escapeHTML(fechaHastaFmt.replace(/\//g, "-"))}</title>
-        <style>
-          body { font-family: Arial, sans-serif; padding: 20px; color: #0f172a; }
-          h2 { margin: 0 0 4px 0; font-size: 16px; }
-          .meta { font-size: 11px; color: #475569; margin-bottom: 12px; }
-          table { border-collapse: collapse; font-size: 10.5px; }
-          th, td { border: 1px solid #cbd5e1; }
-          .th-cartero {
-            background: #e2e8f0;
-            color: #0f172a;
-            text-align: left;
-            vertical-align: bottom;
-            padding: 8px 10px;
-            min-width: 190px;
-            font-weight: bold;
-          }
-          .th-fecha {
-            background: #e2e8f0;
-            color: #0f172a;
-            padding: 6px 2px;
-            width: 26px;
-            height: 92px;
-            vertical-align: bottom;
-            text-align: center;
-          }
-          .texto-vertical {
-            writing-mode: vertical-rl;
-            transform: rotate(180deg);
-            white-space: nowrap;
-            display: inline-block;
-            font-size: 9.5px;
-            font-weight: 600;
-            line-height: 1;
-          }
-          .celda-cartero {
-            padding: 5px 8px;
-            white-space: nowrap;
-            background: #f8fafc;
-            font-weight: 500;
-          }
-          .celda-estado {
-            padding: 5px 2px;
-            text-align: center;
-            white-space: nowrap;
-            font-size: 9.5px;
-          }
-          @page { size: landscape; margin: 10mm; }
-          @media print {
-            body { padding: 0; }
-          }
-        </style>
-      </head>
-      <body>
-        <h2>Reporte de Pasajes</h2>
-        <div class="meta">
-          Rango: <strong>${escapeHTML(fechaDesdeFmt)}</strong> a <strong>${escapeHTML(fechaHastaFmt)}</strong>
-          | Regla: <strong>&gt;= 15 = si</strong>, <strong>&lt; 15 = quiza</strong>, <strong>= 0 = no</strong>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th class="th-cartero">cartero</th>
-              ${encabezadosFechasHTML}
-            </tr>
-          </thead>
-          <tbody>
-            ${filasHTML}
-          </tbody>
-        </table>
-        <script>
-          window.onload = function () {
-            setTimeout(function () {
-              window.print();
-            }, 200);
-          };
-        <\/script>
-      </body>
-      </html>
-    `);
-    ventanaPasajes.document.close();
-  } catch (error) {
-    console.error("Error al generar reporte de pasajes:", error);
-    alert("Ocurrió un error al generar el reporte de pasajes.");
+  const ventanaPasajes = window.open("", "_blank", "width=850,height=680");
+  if (!ventanaPasajes) {
+    alert("Permite las ventanas emergentes del navegador para generar el reporte de pasajes.");
+    return;
   }
+
+  ventanaPasajes.document.write(`
+    <!DOCTYPE html>
+    <html lang="es">
+    <head>
+      <meta charset="UTF-8" />
+      <title>reporte_pasajes_${escapeHTML(fechaDesde.replace(/\//g, "-"))}_a_${escapeHTML(fechaHasta.replace(/\//g, "-"))}</title>
+      <style>
+        body { font-family: Arial, sans-serif; padding: 24px; color: #0f172a; }
+        h2 { margin: 0 0 6px 0; font-size: 18px; }
+        .meta { font-size: 12px; color: #475569; margin-bottom: 14px; }
+        table { width: 100%; border-collapse: collapse; font-size: 11px; }
+        th { background: #1e293b; color: #fff; padding: 7px 6px; border: 1px solid #1e293b; text-align: left; }
+        th.center { text-align: center; }
+        th.right { text-align: right; }
+        .total-row { font-weight: bold; background: #f1f5f9; }
+      </style>
+    </head>
+    <body>
+      <h2>Reporte de Pasajes — Reparto</h2>
+      <div class="meta">
+        Rango: <strong>${escapeHTML(fechaDesde)}</strong> a <strong>${escapeHTML(fechaHasta)}</strong>
+        — Cartero(s): <strong>${escapeHTML(carteroFiltro)}</strong>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>FECHA Y HORA</th>
+            <th>COLABORADOR</th>
+            <th class="center">TOTAL ENVÍOS</th>
+            <th class="center">ENTREGADOS</th>
+            <th class="right">MONTO PASAJE</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${filasHTML}
+          <tr class="total-row">
+            <td style="padding:6px;border:1px solid #cbd5e1;">TOTAL (${totalJornadas} reg.)</td>
+            <td style="padding:6px;border:1px solid #cbd5e1;"></td>
+            <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;">${totalEnviosSum}</td>
+            <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;">${totalEntregadosSum}</td>
+            <td style="padding:6px;border:1px solid #cbd5e1;text-align:right;">________</td>
+          </tr>
+        </tbody>
+      </table>
+      <script>
+        window.onload = function () {
+          setTimeout(function () {
+            window.print();
+          }, 200);
+        };
+      <\/script>
+    </body>
+    </html>
+  `);
+  ventanaPasajes.document.close();
 };
