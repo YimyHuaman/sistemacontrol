@@ -921,55 +921,423 @@ async function consultarReportePorFechas(
 // ==========================================
 // EXPORTAR REPORTE RENDERIZADO A PDF
 // ==========================================
-window.miFuncionReporte = function () {
-  const tablaCuerpo = document.getElementById("tabla-reportes-cuerpo");
-  const filasDOM = tablaCuerpo ? Array.from(tablaCuerpo.querySelectorAll("tr")) : [];
+// Columnas por fecha en el reporte:
+// EE = Entrega Efectiva | D = Devueltos | I = Intentos | TE = Total Envíos
 
-  const filasDatos = filasDOM.filter((tr) => {
-    const celdas = tr.querySelectorAll("td");
-    return celdas.length >= 7;
+function obtenerClienteSupabaseReporte() {
+  return (
+    (typeof obtenerClienteSupabase === "function" &&
+      obtenerClienteSupabase()) ||
+    window.supabaseClient ||
+    window.supabase ||
+    (typeof supabase !== "undefined" ? supabase : null)
+  );
+}
+
+function obtenerFechaLimaDesdeISO(isoString) {
+  if (!isoString) return "";
+  const fecha = new Date(isoString);
+  if (Number.isNaN(fecha.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Lima",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(fecha);
+}
+
+function formatearFechaCortaDDMM(yyyyMmDd) {
+  if (!yyyyMmDd || !/^\d{4}-\d{2}-\d{2}$/.test(yyyyMmDd)) return yyyyMmDd || "";
+  const [, m, d] = yyyyMmDd.split("-");
+  return `${d}/${m}`;
+}
+
+function listarFechasEnRango(desdeStr, hastaStr) {
+  const inicio = new Date(`${desdeStr}T12:00:00-05:00`);
+  const fin = new Date(`${hastaStr}T12:00:00-05:00`);
+  if (Number.isNaN(inicio.getTime()) || Number.isNaN(fin.getTime())) return [];
+
+  const fechas = [];
+  const cursor = new Date(inicio);
+  while (cursor <= fin) {
+    const partes = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Lima",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(cursor);
+    const y = partes.find((p) => p.type === "year")?.value;
+    const m = partes.find((p) => p.type === "month")?.value;
+    const d = partes.find((p) => p.type === "day")?.value;
+    fechas.push(`${y}-${m}-${d}`);
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return fechas;
+}
+
+async function construirMatrizReportePorFechas(fechaDesdeRaw, fechaHastaRaw) {
+  const sb = obtenerClienteSupabaseReporte();
+  if (!sb) {
+    throw new Error("No se encontró el cliente de Supabase.");
+  }
+
+  const hoyLima = obtenerFechaLimaDesdeISO(new Date().toISOString());
+  let desde = (fechaDesdeRaw || fechaHastaRaw || hoyLima).trim();
+  let hasta = (fechaHastaRaw || fechaDesdeRaw || hoyLima).trim();
+  if (desde > hasta) {
+    [desde, hasta] = [hasta, desde];
+  }
+
+  const inicioISO = new Date(`${desde}T00:00:00-05:00`).toISOString();
+  const finISO = new Date(`${hasta}T23:59:59.999-05:00`).toISOString();
+
+  const { data: carterosData, error: errorCarteros } = await sb
+    .from("colaborador")
+    .select("id, nombres, cargo")
+    .eq("cargo", "MENSAJERO")
+    .order("nombres", { ascending: true });
+
+  if (errorCarteros) throw errorCarteros;
+
+  const { data: entregasData, error: errorEntregas } = await sb
+    .from("entregas")
+    .select("colaborador_id, entregados, devueltos, intentos, total, fecha")
+    .gte("fecha", inicioISO)
+    .lte("fecha", finISO)
+    .order("fecha", { ascending: true });
+
+  if (errorEntregas) throw errorEntregas;
+
+  const seleccionCarteros =
+    typeof obtenerCarterosSeleccionados === "function"
+      ? obtenerCarterosSeleccionados()
+      : null;
+
+  const carterosFiltrados = (carterosData || []).filter((c) => {
+    if (!seleccionCarteros || seleccionCarteros.length === 0) return true;
+    return (
+      seleccionCarteros.includes(String(c.id)) ||
+      seleccionCarteros.includes(c.nombres)
+    );
   });
 
-  if (filasDatos.length === 0) {
-    alert("No hay datos renderizados en la tabla para generar el reporte en PDF.");
+  // Mapa: colaborador_id -> Map(fechaYYYYMMDD -> { ee, d, i, te })
+  const datosPorCartero = new Map();
+  const fechasConDatos = new Set();
+
+  carterosFiltrados.forEach((c) => {
+    datosPorCartero.set(String(c.id), {
+      id: c.id,
+      nombre: c.nombres,
+      porFecha: new Map(),
+    });
+  });
+
+  (entregasData || []).forEach((reg) => {
+    const keyColab = String(reg.colaborador_id);
+    if (!datosPorCartero.has(keyColab)) return;
+
+    const fechaDia = obtenerFechaLimaDesdeISO(reg.fecha);
+    if (!fechaDia) return;
+
+    fechasConDatos.add(fechaDia);
+
+    const ee = Number(reg.entregados ?? 0) || 0;
+    const d = Number(reg.devueltos ?? 0) || 0;
+    const i = Number(reg.intentos ?? 0) || 0;
+    const te =
+      reg.total !== null && reg.total !== undefined
+        ? Number(reg.total) || 0
+        : ee + d + i;
+
+    const entradaCartero = datosPorCartero.get(keyColab);
+    const actual = entradaCartero.porFecha.get(fechaDia) || {
+      ee: 0,
+      d: 0,
+      i: 0,
+      te: 0,
+    };
+
+    entradaCartero.porFecha.set(fechaDia, {
+      ee: actual.ee + ee,
+      d: actual.d + d,
+      i: actual.i + i,
+      te: actual.te + te,
+    });
+  });
+
+  // Si el rango es corto (<= 10 días), muestra todas las fechas del rango; si es más amplio, muestra las fechas con registros ordenadas
+  const fechasRango = listarFechasEnRango(desde, hasta);
+  const fechasColumnas =
+    fechasRango.length > 0 && fechasRango.length <= 10
+      ? fechasRango
+      : [...fechasConDatos].sort();
+
+  const filas = [...datosPorCartero.values()].map((c) => {
+    let totalEE = 0;
+    let totalD = 0;
+    let totalI = 0;
+    let totalTE = 0;
+
+    const celdasFecha = fechasColumnas.map((fecha) => {
+      const m = c.porFecha.get(fecha) || { ee: 0, d: 0, i: 0, te: 0 };
+      totalEE += m.ee;
+      totalD += m.d;
+      totalI += m.i;
+      totalTE += m.te;
+      return { fecha, ...m };
+    });
+
+    const efectividad =
+      totalTE > 0 ? `${Math.round((totalEE / totalTE) * 100)}%` : "0%";
+
+    return {
+      id: c.id,
+      nombre: c.nombre,
+      celdasFecha,
+      totalEE,
+      totalD,
+      totalI,
+      totalTE,
+      efectividad,
+    };
+  });
+
+  const totalesPorFecha = fechasColumnas.map((fecha) => {
+    let ee = 0;
+    let d = 0;
+    let i = 0;
+    let te = 0;
+    filas.forEach((f) => {
+      const celda = f.celdasFecha.find((x) => x.fecha === fecha);
+      if (celda) {
+        ee += celda.ee;
+        d += celda.d;
+        i += celda.i;
+        te += celda.te;
+      }
+    });
+    return { fecha, ee, d, i, te };
+  });
+
+  const granTotalEE = totalesPorFecha.reduce((acc, x) => acc + x.ee, 0);
+  const granTotalD = totalesPorFecha.reduce((acc, x) => acc + x.d, 0);
+  const granTotalI = totalesPorFecha.reduce((acc, x) => acc + x.i, 0);
+  const granTotalTE = totalesPorFecha.reduce((acc, x) => acc + x.te, 0);
+
+  return {
+    desde,
+    hasta,
+    fechasColumnas,
+    filas,
+    totalesPorFecha,
+    granTotalEE,
+    granTotalD,
+    granTotalI,
+    granTotalTE,
+  };
+}
+
+// Renderiza la tabla matricial sin repetir mensajeros en pantalla si existe el contenedor
+window.renderizarReporteMatrizFechas = async function () {
+  const tbody = document.getElementById("tabla-reportes-cuerpo");
+  const thead = document.getElementById("tabla-reportes-cabecera");
+  const fechaDesdeRaw =
+    document.getElementById("fecha-desde-reporte")?.value || "";
+  const fechaHastaRaw =
+    document.getElementById("fecha-hasta-reporte")?.value || "";
+
+  const matriz = await construirMatrizReportePorFechas(
+    fechaDesdeRaw,
+    fechaHastaRaw,
+  );
+
+  if (thead) {
+    const grupoFechasTH = matriz.fechasColumnas
+      .map(
+        (f) =>
+          `<th colspan="4" class="text-center border border-slate-300 px-2 py-1 bg-slate-100">${formatearFechaCortaDDMM(f)}</th>`,
+      )
+      .join("");
+
+    const subColumnasTH = matriz.fechasColumnas
+      .map(
+        () => `
+        <th class="text-center border border-slate-300 px-1.5 py-1 text-[10px]">EE</th>
+        <th class="text-center border border-slate-300 px-1.5 py-1 text-[10px]">D</th>
+        <th class="text-center border border-slate-300 px-1.5 py-1 text-[10px]">I</th>
+        <th class="text-center border border-slate-300 px-1.5 py-1 text-[10px]">TE</th>
+      `,
+      )
+      .join("");
+
+    thead.innerHTML = `
+      <tr>
+        <th rowspan="2" class="border border-slate-300 px-2.5 py-1.5 text-left align-middle">Colaborador</th>
+        ${grupoFechasTH}
+        <th colspan="4" class="text-center border border-slate-300 px-2 py-1 bg-blue-50">Total Rango</th>
+      </tr>
+      <tr>
+        ${subColumnasTH}
+        <th class="text-center border border-slate-300 px-1.5 py-1 text-[10px] bg-blue-50">EE</th>
+        <th class="text-center border border-slate-300 px-1.5 py-1 text-[10px] bg-blue-50">D</th>
+        <th class="text-center border border-slate-300 px-1.5 py-1 text-[10px] bg-blue-50">I</th>
+        <th class="text-center border border-slate-300 px-1.5 py-1 text-[10px] bg-blue-50">TE</th>
+      </tr>
+    `;
+  }
+
+  if (tbody) {
+    if (matriz.filas.length === 0) {
+      const cols = 1 + matriz.fechasColumnas.length * 4 + 4;
+      tbody.innerHTML = `<tr><td colspan="${cols}" class="py-4 text-center text-slate-400 text-xs">No hay registros en el rango seleccionado.</td></tr>`;
+    } else {
+      const cuerpoFilas = matriz.filas
+        .map((f) => {
+          const celdas = f.celdasFecha
+            .map(
+              (c) => `
+              <td class="text-center border border-slate-200 px-1.5 py-1">${c.ee}</td>
+              <td class="text-center border border-slate-200 px-1.5 py-1">${c.d}</td>
+              <td class="text-center border border-slate-200 px-1.5 py-1">${c.i}</td>
+              <td class="text-center border border-slate-200 px-1.5 py-1 font-semibold">${c.te}</td>
+            `,
+            )
+            .join("");
+
+          return `
+            <tr class="hover:bg-slate-50">
+              <td class="border border-slate-200 px-2.5 py-1 font-medium text-slate-800 whitespace-nowrap">${f.nombre}</td>
+              ${celdas}
+              <td class="text-center border border-slate-200 px-1.5 py-1 bg-blue-50/50">${f.totalEE}</td>
+              <td class="text-center border border-slate-200 px-1.5 py-1 bg-blue-50/50">${f.totalD}</td>
+              <td class="text-center border border-slate-200 px-1.5 py-1 bg-blue-50/50">${f.totalI}</td>
+              <td class="text-center border border-slate-200 px-1.5 py-1 font-bold bg-blue-50/50">${f.totalTE}</td>
+            </tr>
+          `;
+        })
+        .join("");
+
+      const totalesCeldas = matriz.totalesPorFecha
+        .map(
+          (t) => `
+          <td class="text-center border border-slate-300 px-1.5 py-1 font-bold bg-slate-100">${t.ee}</td>
+          <td class="text-center border border-slate-300 px-1.5 py-1 font-bold bg-slate-100">${t.d}</td>
+          <td class="text-center border border-slate-300 px-1.5 py-1 font-bold bg-slate-100">${t.i}</td>
+          <td class="text-center border border-slate-300 px-1.5 py-1 font-bold bg-slate-100">${t.te}</td>
+        `,
+        )
+        .join("");
+
+      tbody.innerHTML = `
+        ${cuerpoFilas}
+        <tr>
+          <td class="border border-slate-300 px-2.5 py-1.5 font-bold bg-slate-100">TOTAL GENERAL</td>
+          ${totalesCeldas}
+          <td class="text-center border border-slate-300 px-1.5 py-1.5 font-bold bg-blue-100">${matriz.granTotalEE}</td>
+          <td class="text-center border border-slate-300 px-1.5 py-1.5 font-bold bg-blue-100">${matriz.granTotalD}</td>
+          <td class="text-center border border-slate-300 px-1.5 py-1.5 font-bold bg-blue-100">${matriz.granTotalI}</td>
+          <td class="text-center border border-slate-300 px-1.5 py-1.5 font-bold bg-blue-100">${matriz.granTotalTE}</td>
+        </tr>
+      `;
+    }
+  }
+
+  return matriz;
+};
+
+// Función principal de exportación a PDF / Impresión por fechas sin repetir mensajeros
+window.miFuncionReporte = async function () {
+  const fechaDesdeRaw =
+    document.getElementById("fecha-desde-reporte")?.value || "";
+  const fechaHastaRaw =
+    document.getElementById("fecha-hasta-reporte")?.value || "";
+
+  let matriz;
+  try {
+    matriz = await window.renderizarReporteMatrizFechas();
+  } catch (err) {
+    console.error("Error generando reporte matricial:", err);
+    alert("No se pudo generar el reporte por fechas.");
     return;
   }
 
-  const fechaDesdeRaw = document.getElementById("fecha-desde-reporte")?.value || "";
-  const fechaHastaRaw = document.getElementById("fecha-hasta-reporte")?.value || "";
-  const fechaDesde = fechaDesdeRaw ? formatearSoloFechaDDMMYYYY(fechaDesdeRaw) : "sin_fecha";
-  const fechaHasta = fechaHastaRaw ? formatearSoloFechaDDMMYYYY(fechaHastaRaw) : "sin_fecha";
+  if (!matriz || matriz.filas.length === 0) {
+    alert("No hay datos para generar el reporte en el rango seleccionado.");
+    return;
+  }
 
-  const seleccionCarteros = obtenerCarterosSeleccionados();
+  const fechaDesdeFmt =
+    typeof formatearSoloFechaDDMMYYYY === "function"
+      ? formatearSoloFechaDDMMYYYY(matriz.desde)
+      : matriz.desde;
+  const fechaHastaFmt =
+    typeof formatearSoloFechaDDMMYYYY === "function"
+      ? formatearSoloFechaDDMMYYYY(matriz.hasta)
+      : matriz.hasta;
+
+  const seleccionCarteros =
+    typeof obtenerCarterosSeleccionados === "function"
+      ? obtenerCarterosSeleccionados()
+      : null;
   const carteroFiltroPDF = seleccionCarteros
     ? seleccionCarteros.join(", ")
-    : "Todos los carteros";
+    : "Todos los mensajeros";
 
-  const entregadosCons = document.getElementById("consolidado-entregados")?.innerText?.trim() || "0";
-  const devueltosCons = document.getElementById("consolidado-devueltos")?.innerText?.trim() || "0";
-  const intentosCons = document.getElementById("consolidado-intentos")?.innerText?.trim() || "0";
-  const totalCons = document.getElementById("consolidado-total")?.innerText?.trim() || "0";
-  const efectividadTexto =
-    document.getElementById("label-efectividad-general")?.innerText?.trim() || "Efectividad: 0%";
+  const efectividadGeneral =
+    matriz.granTotalTE > 0
+      ? `${Math.round((matriz.granTotalEE / matriz.granTotalTE) * 100)}%`
+      : "0%";
 
-  const filasHTML = filasDatos
-    .map((tr) => {
-      const c = Array.from(tr.querySelectorAll("td")).map((td) => td.innerText.trim());
+  const thFechas = matriz.fechasColumnas
+    .map((f) => `<th colspan="4">${formatearFechaCortaDDMM(f)}</th>`)
+    .join("");
+
+  const thSub = matriz.fechasColumnas
+    .map(
+      () =>
+        `<th class="sub">EE</th><th class="sub">D</th><th class="sub">I</th><th class="sub">TE</th>`,
+    )
+    .join("");
+
+  const filasHTML = matriz.filas
+    .map((f) => {
+      const celdasFechasHTML = f.celdasFecha
+        .map(
+          (c) => `
+          <td class="num">${c.ee}</td>
+          <td class="num">${c.d}</td>
+          <td class="num">${c.i}</td>
+          <td class="num total-dia">${c.te}</td>
+        `,
+        )
+        .join("");
+
       return `
         <tr>
-          <td>${c[0] || ""}</td>
-          <td>${c[1] || ""}</td>
-          <td style="text-align:center;">${c[2] || "0"}</td>
-          <td style="text-align:center;">${c[3] || "0"}</td>
-          <td style="text-align:center;">${c[4] || "0"}</td>
-          <td style="text-align:center;">${c[5] || "0"}</td>
-          <td style="text-align:center;">${c[6] || "0%"}</td>
+          <td class="colab">${f.nombre}</td>
+          ${celdasFechasHTML}
+          <td class="num total-rango">${f.totalEE}</td>
+          <td class="num total-rango">${f.totalD}</td>
+          <td class="num total-rango">${f.totalI}</td>
+          <td class="num total-rango bold">${f.totalTE}</td>
         </tr>
       `;
     })
     .join("");
 
-  const ventanaImpresion = window.open("", "_blank", "width=900,height=650");
+  const totalesDiaHTML = matriz.totalesPorFecha
+    .map(
+      (t) => `
+      <td class="num pie">${t.ee}</td>
+      <td class="num pie">${t.d}</td>
+      <td class="num pie">${t.i}</td>
+      <td class="num pie bold">${t.te}</td>
+    `,
+    )
+    .join("");
+
+  const ventanaImpresion = window.open("", "_blank", "width=1100,height=720");
   if (!ventanaImpresion) {
     alert("Permite las ventanas emergentes para exportar el reporte en PDF.");
     return;
@@ -980,41 +1348,66 @@ window.miFuncionReporte = function () {
     <html lang="es">
     <head>
       <meta charset="UTF-8" />
-      <title>Reporte de Entregas (${fechaDesde} - ${fechaHasta})</title>
+      <title>Reporte por Fechas (${fechaDesdeFmt} - ${fechaHastaFmt})</title>
       <style>
-        body { font-family: Arial, sans-serif; font-size: 12px; color: #1e293b; margin: 24px; }
-        h1 { font-size: 16px; margin: 0 0 4px 0; }
-        .meta { font-size: 11px; color: #475569; margin-bottom: 14px; }
-        .resumen { display: flex; gap: 16px; margin-bottom: 14px; font-size: 11px; }
-        .resumen div { background: #f8fafc; border: 1px solid #e2e8f0; padding: 6px 10px; border-radius: 6px; }
-        table { width: 100%; border-collapse: collapse; font-size: 11px; }
-        th, td { border: 1px solid #cbd5e1; padding: 6px 8px; }
-        th { background: #f1f5f9; text-align: left; }
-        @media print { body { margin: 10px; } }
+        @page { size: A4 landscape; margin: 10mm; }
+        body { font-family: Arial, sans-serif; font-size: 11px; color: #1e293b; margin: 12px; }
+        h1 { font-size: 15px; margin: 0 0 4px 0; }
+        .meta { font-size: 10.5px; color: #475569; margin-bottom: 10px; }
+        .leyenda { font-size: 10px; color: #334155; background: #f8fafc; border: 1px solid #e2e8f0; padding: 5px 8px; border-radius: 5px; margin-bottom: 10px; }
+        .resumen { display: flex; gap: 12px; margin-bottom: 10px; font-size: 10.5px; }
+        .resumen div { background: #f8fafc; border: 1px solid #e2e8f0; padding: 5px 9px; border-radius: 5px; }
+        table { width: 100%; border-collapse: collapse; font-size: 10px; }
+        th, td { border: 1px solid #cbd5e1; padding: 4px 5px; }
+        th { background: #f1f5f9; text-align: center; }
+        th.sub { font-size: 9px; background: #f8fafc; }
+        td.colab { text-align: left; font-weight: 600; white-space: nowrap; }
+        td.num { text-align: center; }
+        td.total-dia { font-weight: 600; background: #fafafa; }
+        td.total-rango { background: #eff6ff; }
+        td.pie { background: #f1f5f9; font-weight: bold; }
+        .bold { font-weight: bold; }
+        @media print { body { margin: 0; } }
       </style>
     </head>
     <body>
-      <h1>Reporte de Entregas y Rendición</h1>
-      <div class="meta">Rango: ${fechaDesde} al ${fechaHasta} | Carteros: ${carteroFiltroPDF} | ${efectividadTexto}</div>
+      <h1>Reporte Consolidado de Mensajeros por Fechas</h1>
+      <div class="meta">Rango: ${fechaDesdeFmt} al ${fechaHastaFmt} | Mensajeros: ${carteroFiltroPDF} | Efectividad: ${efectividadGeneral}</div>
+      <div class="leyenda">
+        <b>Leyenda:</b> <b>EE</b> = Entrega Efectiva &nbsp;|&nbsp; <b>D</b> = Devueltos &nbsp;|&nbsp; <b>I</b> = Intentos &nbsp;|&nbsp; <b>TE</b> = Total Envíos
+      </div>
       <div class="resumen">
-        <div><b>Entregados:</b> ${entregadosCons}</div>
-        <div><b>Devueltos:</b> ${devueltosCons}</div>
-        <div><b>Intentos:</b> ${intentosCons}</div>
-        <div><b>Total:</b> ${totalCons}</div>
+        <div><b>Total EE:</b> ${matriz.granTotalEE}</div>
+        <div><b>Total D:</b> ${matriz.granTotalD}</div>
+        <div><b>Total I:</b> ${matriz.granTotalI}</div>
+        <div><b>Total Envíos (TE):</b> ${matriz.granTotalTE}</div>
       </div>
       <table>
         <thead>
           <tr>
-            <th>Fecha / Hora</th>
-            <th>Colaborador</th>
-            <th style="text-align:center;">Total Envíos</th>
-            <th style="text-align:center;">Entregados</th>
-            <th style="text-align:center;">Devueltos</th>
-            <th style="text-align:center;">Intentos</th>
-            <th style="text-align:center;">Efectividad</th>
+            <th rowspan="2" style="text-align:left;">Mensajero</th>
+            ${thFechas}
+            <th colspan="4" style="background:#dbeafe;">Total Rango</th>
+          </tr>
+          <tr>
+            ${thSub}
+            <th class="sub" style="background:#eff6ff;">EE</th>
+            <th class="sub" style="background:#eff6ff;">D</th>
+            <th class="sub" style="background:#eff6ff;">I</th>
+            <th class="sub" style="background:#eff6ff;">TE</th>
           </tr>
         </thead>
-        <tbody>${filasHTML}</tbody>
+        <tbody>
+          ${filasHTML}
+          <tr>
+            <td class="pie" style="text-align:left;">TOTAL GENERAL</td>
+            ${totalesDiaHTML}
+            <td class="num pie" style="background:#dbeafe;">${matriz.granTotalEE}</td>
+            <td class="num pie" style="background:#dbeafe;">${matriz.granTotalD}</td>
+            <td class="num pie" style="background:#dbeafe;">${matriz.granTotalI}</td>
+            <td class="num pie" style="background:#dbeafe;">${matriz.granTotalTE}</td>
+          </tr>
+        </tbody>
       </table>
       <script>
         window.onload = function () {

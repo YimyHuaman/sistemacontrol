@@ -4,14 +4,58 @@ let carteroEnEdicion = null;
 let textoBusquedaFiltro = "";
 
 const MAX_CARACTERES_CODIGO = 20;
+const ESTADO_SEDE_BD = "DEJADO EN SEDE";
+const ESTADOS_SEDE_LECTURA = [
+  "DEJADO EN SEDE",
+  "DEJADO_EN_SEDE",
+  "NO_ENTREGADO",
+];
+const ESTADO_DEVUELTO_CIERRE = "DEVUELTO";
+const ESTADO_INTENTO_CIERRE = "INTENTO ENTREGA";
+
 let codigosDevueltos = []; // Objetos: { codigo: string, desdeSede: boolean }
 let codigosIntentos = []; // Strings: string
+
+let estadoModalSede = {
+  carteroId: null,
+  entregaId: null,
+  codigos: [],
+  codigosGuardadosBD: [],
+};
+
+function obtenerRangoHoyLocalISO() {
+  const ahora = new Date();
+  const partes = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Lima",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(ahora);
+
+  const y = partes.find((p) => p.type === "year")?.value;
+  const m = partes.find((p) => p.type === "month")?.value;
+  const d = partes.find((p) => p.type === "day")?.value;
+
+  const inicioISO = new Date(`${y}-${m}-${d}T00:00:00-05:00`).toISOString();
+  const finISO = new Date(`${y}-${m}-${d}T23:59:59.999-05:00`).toISOString();
+  return { inicioISO, finISO };
+}
+
+function normalizarCodigoEnvio(raw) {
+  return String(raw || "")
+    .replace(/[\r\n]+/g, "")
+    .trim()
+    .toUpperCase()
+    .slice(0, MAX_CARACTERES_CODIGO);
+}
 
 // Llamada automáticamente por el router al abrir "jornada"
 window.cargarMensajeros = async function () {
   await obtenerCarterosDesdeSupabase();
   verificarCierreAutomatico();
-  await actualizarContadorBarraDevueltos();
+  if (typeof actualizarContadorBarraDevueltos === "function") {
+    await actualizarContadorBarraDevueltos();
+  }
 };
 
 function obtenerClienteSupabaseJornada() {
@@ -28,8 +72,8 @@ function formatearInputCodigo(input) {
   if (!input) return;
   const limpio = input.value
     .replace(/[\r\n]+/g, "")
+    .trimStart()
     .toUpperCase()
-    .replace(/[^A-Z0-9]/g, "")
     .slice(0, MAX_CARACTERES_CODIGO);
 
   if (input.value !== limpio) {
@@ -52,6 +96,8 @@ async function obtenerCarterosDesdeSupabase() {
 
   try {
     const sb = obtenerClienteSupabaseJornada();
+    const { inicioISO, finISO } = obtenerRangoHoyLocalISO();
+
     const { data: carterosData, error: errorCarteros } = await sb
       .from("colaborador")
       .select("*")
@@ -60,48 +106,72 @@ async function obtenerCarterosDesdeSupabase() {
 
     if (errorCarteros) throw errorCarteros;
 
-    const hoyInicio = new Date();
-    hoyInicio.setHours(0, 0, 0, 0);
-
     const { data: entregasHoy, error: errorEntregas } = await sb
       .from("entregas")
       .select("*")
-      .gte("fecha", hoyInicio.toISOString());
+      .gte("fecha", inicioISO)
+      .lte("fecha", finISO)
+      .order("id", { ascending: false });
 
     if (errorEntregas) throw errorEntregas;
 
-    // Consultar códigos dejados en sede hoy (NO_ENTREGADO) para saber qué carteros solo dejaron en sede
-    const { data: sedeHoy, error: errorSede } = await sb
+    const { data: detallesHoy, error: errorDetalles } = await sb
       .from("detalle_entregas")
-      .select("colaborador_id, codigo")
-      .eq("estado", "NO_ENTREGADO")
-      .gte("fecha", hoyInicio.toISOString());
+      .select("colaborador_id, codigo, estado, entrega_id")
+      .in("estado", [
+        ...ESTADOS_SEDE_LECTURA,
+        ESTADO_DEVUELTO_CIERRE,
+        ESTADO_INTENTO_CIERRE,
+      ])
+      .gte("fecha", inicioISO)
+      .lte("fecha", finISO)
+      .order("id", { ascending: true });
 
-    if (errorSede) throw errorSede;
+    if (errorDetalles) throw errorDetalles;
 
-    const mapaSedePorCartero = new Map();
-    (sedeHoy || []).forEach((fila) => {
-      const cod = String(fila.codigo || "")
-        .trim()
-        .toUpperCase()
-        .slice(0, MAX_CARACTERES_CODIGO);
-      if (!cod) return;
-      const listaActual = mapaSedePorCartero.get(fila.colaborador_id) || [];
-      if (!listaActual.includes(cod)) {
-        listaActual.push(cod);
+    const mapaSedePendiente = new Map();
+    const mapaDetalleCierrePorCartero = new Set();
+    const mapaEntregaIdPorCartero = new Map();
+
+    (detallesHoy || []).forEach((fila) => {
+      const cod = normalizarCodigoEnvio(fila.codigo);
+      if (fila.entrega_id) {
+        mapaEntregaIdPorCartero.set(fila.colaborador_id, fila.entrega_id);
       }
-      mapaSedePorCartero.set(fila.colaborador_id, listaActual);
+
+      if (ESTADOS_SEDE_LECTURA.includes(fila.estado) && cod) {
+        const lista = mapaSedePendiente.get(fila.colaborador_id) || [];
+        if (!lista.includes(cod)) lista.push(cod);
+        mapaSedePendiente.set(fila.colaborador_id, lista);
+      } else if (
+        fila.estado === ESTADO_DEVUELTO_CIERRE ||
+        fila.estado === ESTADO_INTENTO_CIERRE
+      ) {
+        mapaDetalleCierrePorCartero.add(fila.colaborador_id);
+      }
+    });
+
+    const mapaEntregaHoy = new Map();
+    (entregasHoy || []).forEach((e) => {
+      if (!mapaEntregaHoy.has(e.colaborador_id)) {
+        mapaEntregaHoy.set(e.colaborador_id, e);
+      }
     });
 
     carterosJornada = (carterosData || []).map((item) => {
-      const entregaHoy = (entregasHoy || []).find(
-        (e) => e.colaborador_id === item.id,
-      );
-      const codigosSedeCartero = mapaSedePorCartero.get(item.id) || [];
-      const tieneSoloDejoEnSede = codigosSedeCartero.length > 0;
+      const entregaHoy = mapaEntregaHoy.get(item.id) || null;
+      const codigosSede = mapaSedePendiente.get(item.id) || [];
+      const tieneDetalleCierreHoy = mapaDetalleCierrePorCartero.has(item.id);
 
-      // Dejar en sede NO cierra la jornada: solo queda cerrado si ya hizo cierre real
-      const estaCerrado = !!entregaHoy && !tieneSoloDejoEnSede;
+      const tieneMovimientoCierreEnEntrega =
+        !!entregaHoy &&
+        (Number(entregaHoy.entregados ?? 0) > 0 ||
+          Number(entregaHoy.intentos ?? 0) > 0);
+
+      const estaCerrado =
+        !!entregaHoy &&
+        (tieneDetalleCierreHoy || tieneMovimientoCierreEnEntrega) &&
+        codigosSede.length === 0;
 
       let horaFormateada = null;
       if (estaCerrado && entregaHoy && entregaHoy.fecha) {
@@ -112,24 +182,23 @@ async function obtenerCarterosDesdeSupabase() {
         });
       }
 
-      const entregados =
-        estaCerrado && entregaHoy ? (entregaHoy.entregados ?? 0) : 0;
-      const intentos =
-        estaCerrado && entregaHoy ? (entregaHoy.intentos ?? 0) : 0;
-      const devueltos = tieneSoloDejoEnSede
-        ? codigosSedeCartero.length
-        : entregaHoy
-          ? (entregaHoy.devueltos ?? 0)
-          : 0;
-      const total =
-        estaCerrado && entregaHoy
-          ? (entregaHoy.total ?? entregados + devueltos + intentos)
-          : devueltos;
+      const entregados = estaCerrado ? Number(entregaHoy?.entregados ?? 0) : 0;
+      const intentos = estaCerrado ? Number(entregaHoy?.intentos ?? 0) : 0;
+      const devueltos = estaCerrado
+        ? Number(entregaHoy?.devueltos ?? 0)
+        : codigosSede.length > 0
+          ? codigosSede.length
+          : Number(entregaHoy?.devueltos ?? 0);
+      const total = estaCerrado
+        ? Number(entregaHoy?.total ?? entregados + devueltos + intentos)
+        : devueltos;
 
       return {
         id: item.id,
         nombre: item.nombres,
         cargo: item.cargo,
+        entregaId:
+          entregaHoy?.id ?? mapaEntregaIdPorCartero.get(item.id) ?? null,
         estado: estaCerrado ? "cerrado" : "pendiente",
         entregados,
         devueltos,
@@ -137,7 +206,7 @@ async function obtenerCarterosDesdeSupabase() {
         total,
         hora: horaFormateada,
         tipoCierre: estaCerrado ? "MANUAL" : null,
-        codigosDejoEnSede: codigosSedeCartero,
+        codigosDejoEnSede: estaCerrado ? [] : codigosSede,
       };
     });
 
@@ -191,8 +260,8 @@ function renderizarTarjetasCarteros() {
     const total = c.total ?? entregados + devueltos + intentos;
     const tieneSedePendiente =
       !estaCerrado &&
-      Array.isArray(c.codigosDejoEnSede) &&
-      c.codigosDejoEnSede.length > 0;
+      (devueltos > 0 ||
+        (Array.isArray(c.codigosDejoEnSede) && c.codigosDejoEnSede.length > 0));
 
     contenedor.innerHTML += `
       <div class="bg-white p-2 rounded-xl shadow-xs border ${estaCerrado ? "bg-slate-50/70 border-slate-200 opacity-80" : "border-slate-200 hover:border-red-300"} transition flex flex-col justify-between h-full text-center">
@@ -319,6 +388,498 @@ function verificarCierreAutomatico() {
 setInterval(verificarCierreAutomatico, 1000);
 verificarCierreAutomatico();
 
+// ==========================================
+// MODAL "DEJÓ EN SEDE" (TRAE EXISTENTES, AGREGA MÁS, NO ELIMINA EXISTENTES, NO CIERRA)
+// ==========================================
+async function consultarEstadoSedeHoy(clienteSupabase, carteroId) {
+  if (!clienteSupabase || !carteroId) {
+    return { entrega: null, codigos: [] };
+  }
+
+  const { inicioISO, finISO } = obtenerRangoHoyLocalISO();
+
+  const { data: entregaHoy, error: errorEntrega } = await clienteSupabase
+    .from("entregas")
+    .select("id, entregados, devueltos, intentos, total")
+    .eq("colaborador_id", carteroId)
+    .gte("fecha", inicioISO)
+    .lte("fecha", finISO)
+    .order("id", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (errorEntrega) {
+    console.warn("No se pudo consultar entrega de hoy:", errorEntrega);
+  }
+
+  const { data: detallesHoy, error: errorDetalles } = await clienteSupabase
+    .from("detalle_entregas")
+    .select("codigo, entrega_id, estado")
+    .eq("colaborador_id", carteroId)
+    .in("estado", ESTADOS_SEDE_LECTURA)
+    .gte("fecha", inicioISO)
+    .lte("fecha", finISO)
+    .order("id", { ascending: true });
+
+  if (errorDetalles) {
+    console.warn(
+      "No se pudieron consultar códigos de sede de hoy:",
+      errorDetalles,
+    );
+  }
+
+  const codigos = [
+    ...new Set(
+      (detallesHoy || [])
+        .map((fila) => normalizarCodigoEnvio(fila.codigo))
+        .filter(Boolean),
+    ),
+  ];
+
+  return {
+    entrega: entregaHoy || null,
+    codigos,
+  };
+}
+
+function asegurarModalDejoEnSede() {
+  if (document.getElementById("modal-dejo-en-sede")) return;
+
+  const modalHTML = `
+    <div id="modal-dejo-en-sede" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3">
+      <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+        <div class="px-4 py-3 bg-amber-50 border-b border-amber-100 flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+              <span>Dejó en sede</span>
+              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
+                Devueltos (No cierra jornada)
+              </span>
+            </h3>
+            <p id="sede-subtitulo-cartero" class="text-[11px] text-slate-600 mt-0.5"></p>
+          </div>
+          <button type="button" onclick="cerrarModalDejoEnSede()" class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1">&times;</button>
+        </div>
+
+        <div class="p-4 space-y-3">
+          <div>
+            <label for="input-pistola-sede" class="block text-[11px] font-semibold text-slate-700 mb-1">
+              Pistolear o ingresar código de envío
+            </label>
+            <div class="flex gap-2">
+              <input
+                type="text"
+                id="input-pistola-sede"
+                autocomplete="off"
+                placeholder="Pistolea aquí y presiona Enter..."
+                class="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono uppercase"
+              />
+              <button
+                type="button"
+                onclick="agregarCodigoSedeDesdeInput()"
+                class="px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg transition">
+                Agregar
+              </button>
+            </div>
+            <p id="sede-mensaje-estado" class="text-[10px] text-slate-500 mt-1 min-h-[14px]"></p>
+          </div>
+
+          <div class="border border-slate-200 rounded-xl overflow-hidden">
+            <div class="bg-slate-50 px-3 py-1.5 border-b border-slate-200 flex justify-between items-center text-[11px]">
+              <span class="font-semibold text-slate-700">Envíos dejados en sede (Devueltos)</span>
+              <span id="sede-contador-codigos" class="font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">0</span>
+            </div>
+            <ul id="lista-codigos-sede" class="max-h-44 overflow-y-auto divide-y divide-slate-100 text-xs">
+              <li class="p-3 text-center text-slate-400 text-[11px]">Aún no se han pistoleado envíos.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="px-4 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+          <button
+            type="button"
+            onclick="cerrarModalDejoEnSede()"
+            class="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition">
+            Cancelar
+          </button>
+          <button
+            type="button"
+            id="btn-guardar-sede"
+            onclick="guardarEnviosDejadosEnSede()"
+            class="px-4 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition shadow-xs">
+            Registrar Dejó en Sede
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.body.insertAdjacentHTML("beforeend", modalHTML);
+
+  const inputPistola = document.getElementById("input-pistola-sede");
+  if (inputPistola && !inputPistola.dataset.listenerAttached) {
+    inputPistola.dataset.listenerAttached = "true";
+    inputPistola.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        agregarCodigoSedeDesdeInput();
+      }
+    });
+  }
+}
+
+window.abrirModalDejoEnSede = async function (carteroId) {
+  asegurarModalDejoEnSede();
+
+  const cartero = Array.isArray(carterosJornada)
+    ? carterosJornada.find((item) => String(item.id) === String(carteroId))
+    : null;
+
+  if (!cartero || cartero.estado === "cerrado") {
+    notificarJornada(
+      "No se encontró la información del cartero o ya está cerrado.",
+      "error",
+    );
+    return;
+  }
+
+  const codigosLocales = Array.isArray(cartero.codigosDejoEnSede)
+    ? [
+        ...new Set(
+          cartero.codigosDejoEnSede.map(normalizarCodigoEnvio).filter(Boolean),
+        ),
+      ]
+    : [];
+
+  estadoModalSede = {
+    carteroId: cartero.id,
+    entregaId: cartero.entregaId ?? null,
+    codigos: [...codigosLocales],
+    codigosGuardadosBD: [...codigosLocales],
+  };
+
+  const subtitulo = document.getElementById("sede-subtitulo-cartero");
+  if (subtitulo) {
+    subtitulo.innerText = `Cartero: ${cartero.nombre} (#${cartero.id}) — Trae lo ya dejado en sede; puedes agregar más (no elimina existentes).`;
+  }
+
+  const msg = document.getElementById("sede-mensaje-estado");
+  if (msg) {
+    msg.className = "text-[10px] text-slate-500 mt-1 min-h-[14px]";
+    msg.innerText = "Cargando envíos dejados en sede...";
+  }
+
+  renderizarListaCodigosSede();
+
+  const modal = document.getElementById("modal-dejo-en-sede");
+  modal?.classList.remove("hidden");
+
+  const sb = obtenerClienteSupabaseJornada();
+  if (sb) {
+    const { entrega, codigos: codigosBD } = await consultarEstadoSedeHoy(
+      sb,
+      cartero.id,
+    );
+
+    if (entrega?.id) {
+      estadoModalSede.entregaId = entrega.id;
+      cartero.entregaId = entrega.id;
+    }
+
+    estadoModalSede.codigosGuardadosBD = [
+      ...new Set([...codigosBD, ...estadoModalSede.codigosGuardadosBD]),
+    ];
+    estadoModalSede.codigos = [
+      ...new Set([...codigosBD, ...estadoModalSede.codigos]),
+    ];
+    cartero.codigosDejoEnSede = [...estadoModalSede.codigos];
+
+    renderizarListaCodigosSede();
+
+    if (msg) {
+      if (estadoModalSede.codigos.length > 0) {
+        msg.className = "text-[10px] text-slate-600 mt-1 min-h-[14px]";
+        msg.innerText = `Mostrando ${estadoModalSede.codigos.length} envío(s) en sede. Agrega más y guarda.`;
+      } else {
+        msg.className = "text-[10px] text-slate-500 mt-1 min-h-[14px]";
+        msg.innerText = "";
+      }
+    }
+  } else if (msg) {
+    msg.innerText = "";
+  }
+
+  setTimeout(() => {
+    const input = document.getElementById("input-pistola-sede");
+    if (input) {
+      input.value = "";
+      input.focus();
+    }
+  }, 50);
+};
+
+window.cerrarModalDejoEnSede = function () {
+  const modal = document.getElementById("modal-dejo-en-sede");
+  modal?.classList.add("hidden");
+  estadoModalSede = {
+    carteroId: null,
+    entregaId: null,
+    codigos: [],
+    codigosGuardadosBD: [],
+  };
+};
+
+window.agregarCodigoSedeDesdeInput = function () {
+  const input = document.getElementById("input-pistola-sede");
+  const msg = document.getElementById("sede-mensaje-estado");
+  if (!input) return;
+
+  const codigo = normalizarCodigoEnvio(input.value);
+  if (!codigo) return;
+
+  if (estadoModalSede.codigos.includes(codigo)) {
+    if (msg) {
+      msg.className =
+        "text-[10px] text-amber-600 font-medium mt-1 min-h-[14px]";
+      msg.innerText = `El código "${codigo}" ya está en la lista.`;
+    }
+    input.select();
+    return;
+  }
+
+  estadoModalSede.codigos.push(codigo);
+  input.value = "";
+  input.focus();
+
+  if (msg) {
+    msg.className =
+      "text-[10px] text-emerald-600 font-medium mt-1 min-h-[14px]";
+    msg.innerText = `Agregado "${codigo}" a Devueltos (Dejó en sede).`;
+  }
+
+  renderizarListaCodigosSede();
+};
+
+window.eliminarCodigoSede = function (index) {
+  const codigoObjetivo = estadoModalSede.codigos[index];
+  const msg = document.getElementById("sede-mensaje-estado");
+
+  if (
+    codigoObjetivo &&
+    estadoModalSede.codigosGuardadosBD.includes(codigoObjetivo)
+  ) {
+    if (msg) {
+      msg.className =
+        "text-[10px] text-amber-600 font-medium mt-1 min-h-[14px]";
+      msg.innerText = `El código "${codigoObjetivo}" ya existe y no se puede eliminar.`;
+    }
+    return;
+  }
+
+  estadoModalSede.codigos.splice(index, 1);
+  renderizarListaCodigosSede();
+  document.getElementById("input-pistola-sede")?.focus();
+};
+
+function renderizarListaCodigosSede() {
+  const lista = document.getElementById("lista-codigos-sede");
+  const contador = document.getElementById("sede-contador-codigos");
+  if (!lista) return;
+
+  if (contador) {
+    contador.innerText = String(estadoModalSede.codigos.length);
+  }
+
+  if (estadoModalSede.codigos.length === 0) {
+    lista.innerHTML = `<li class="p-3 text-center text-slate-400 text-[11px]">Aún no se han pistoleado envíos.</li>`;
+    return;
+  }
+
+  const setGuardados = new Set(estadoModalSede.codigosGuardadosBD);
+
+  lista.innerHTML = estadoModalSede.codigos
+    .map((cod, idx) => {
+      const yaGuardado = setGuardados.has(cod);
+      return `
+      <li class="px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-slate-50">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="font-mono font-semibold text-slate-800 truncate">${cod}</span>
+          <span class="text-[9px] px-1.5 py-0.5 rounded ${
+            yaGuardado
+              ? "bg-slate-100 text-slate-600 border border-slate-200"
+              : "bg-rose-50 text-rose-700 border border-rose-200"
+          } font-semibold shrink-0">
+            ${yaGuardado ? "Ya registrado" : "Nuevo"}
+          </span>
+        </div>
+        ${
+          yaGuardado
+            ? `<span title="Ya registrado (no se puede eliminar)" class="text-[9px] text-slate-400 font-semibold px-1">Fijo</span>`
+            : `<button
+                type="button"
+                onclick="eliminarCodigoSede(${idx})"
+                class="text-slate-400 hover:text-rose-600 text-xs font-bold px-1.5"
+                title="Quitar código nuevo">
+                &times;
+              </button>`
+        }
+      </li>
+    `;
+    })
+    .join("");
+}
+
+window.guardarEnviosDejadosEnSede = async function () {
+  if (!estadoModalSede.carteroId) return;
+
+  const codigosUnicos = [
+    ...new Set(
+      [...estadoModalSede.codigosGuardadosBD, ...estadoModalSede.codigos]
+        .map(normalizarCodigoEnvio)
+        .filter(Boolean),
+    ),
+  ];
+
+  if (codigosUnicos.length === 0) {
+    notificarJornada("¡Pistolea al menos un envío antes de guardar!", "error");
+    document.getElementById("input-pistola-sede")?.focus();
+    return;
+  }
+
+  const btnGuardar = document.getElementById("btn-guardar-sede");
+  if (btnGuardar) {
+    btnGuardar.disabled = true;
+    btnGuardar.innerText = "Guardando...";
+  }
+
+  try {
+    const cantidadSede = codigosUnicos.length;
+    const fechaRegistro = new Date().toISOString();
+    const { inicioISO, finISO } = obtenerRangoHoyLocalISO();
+
+    const cartero = Array.isArray(carterosJornada)
+      ? carterosJornada.find(
+          (item) => String(item.id) === String(estadoModalSede.carteroId),
+        )
+      : null;
+
+    const sb = obtenerClienteSupabaseJornada();
+    if (!sb) {
+      throw new Error("No se encontró el cliente de Supabase.");
+    }
+
+    const { data: entregaExistente, error: errorBuscar } = await sb
+      .from("entregas")
+      .select("id, entregados, devueltos, intentos, total")
+      .eq("colaborador_id", estadoModalSede.carteroId)
+      .gte("fecha", inicioISO)
+      .lte("fecha", finISO)
+      .order("id", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (errorBuscar) throw errorBuscar;
+
+    const entregadosBase = Number(entregaExistente?.entregados ?? 0) || 0;
+    const intentosBase = Number(entregaExistente?.intentos ?? 0) || 0;
+    const totalCalculado = entregadosBase + cantidadSede + intentosBase;
+
+    let entregaFinal = null;
+
+    if (entregaExistente?.id) {
+      const { data: actualizada, error: errorUpdate } = await sb
+        .from("entregas")
+        .update({
+          devueltos: cantidadSede,
+          total: totalCalculado,
+        })
+        .eq("id", entregaExistente.id)
+        .select("id, entregados, devueltos, intentos, total")
+        .single();
+
+      if (errorUpdate) throw errorUpdate;
+      entregaFinal = actualizada;
+    } else {
+      const { data: insertada, error: errorInsert } = await sb
+        .from("entregas")
+        .insert([
+          {
+            colaborador_id: estadoModalSede.carteroId,
+            entregados: entregadosBase,
+            devueltos: cantidadSede,
+            intentos: intentosBase,
+            total: totalCalculado,
+            fecha: fechaRegistro,
+          },
+        ])
+        .select("id, entregados, devueltos, intentos, total")
+        .single();
+
+      if (errorInsert) throw errorInsert;
+      entregaFinal = insertada;
+    }
+
+    // INSERT en "detalle_entregas" SOLO de los códigos nuevos que aún no estaban en BD
+    const setYaGuardados = new Set(estadoModalSede.codigosGuardadosBD);
+    const codigosNuevosParaInsertar = codigosUnicos.filter(
+      (cod) => !setYaGuardados.has(cod),
+    );
+
+    if (codigosNuevosParaInsertar.length > 0) {
+      const filasDetalleNuevas = codigosNuevosParaInsertar.map((codigo) => ({
+        entrega_id: entregaFinal.id,
+        colaborador_id: estadoModalSede.carteroId,
+        codigo,
+        estado: ESTADO_SEDE_BD,
+        fecha: fechaRegistro,
+      }));
+
+      const { error: errorDetalle } = await sb
+        .from("detalle_entregas")
+        .insert(filasDetalleNuevas);
+
+      if (errorDetalle) throw errorDetalle;
+    }
+
+    if (cartero) {
+      cartero.entregaId = entregaFinal.id;
+      cartero.codigosDejoEnSede = [...codigosUnicos];
+      cartero.devueltos = cantidadSede;
+      cartero.entregados = entregadosBase;
+      cartero.intentos = intentosBase;
+      cartero.total = totalCalculado;
+      cartero.estado = "pendiente";
+      cartero.hora = null;
+      cartero.tipoCierre = null;
+    }
+
+    renderizarTarjetasCarteros();
+    if (typeof actualizarContadorBarraDevueltos === "function") {
+      await actualizarContadorBarraDevueltos();
+    }
+
+    notificarJornada(
+      `¡Se guardaron ${cantidadSede} envío(s) en sede para ${cartero?.nombre || "el cartero"}! Aún pendiente de Cierre.`,
+      "success",
+    );
+    cerrarModalDejoEnSede();
+  } catch (err) {
+    console.error("Error al registrar envíos dejados en sede:", err);
+    notificarJornada(
+      "Error al guardar en sede: " + (err?.message || "Error inesperado."),
+      "error",
+    );
+  } finally {
+    if (btnGuardar) {
+      btnGuardar.disabled = false;
+      btnGuardar.innerText = "Registrar Dejó en Sede";
+    }
+  }
+};
+
+// ==========================================
+// MODAL RENDICIÓN / CIERRE (TRAE EXISTENTES, AGREGA MÁS, NO ELIMINA EXISTENTES)
+// ==========================================
 function mostrarAvisoModal(texto) {
   const aviso = document.getElementById("mensaje-modal-rendicion");
   if (!aviso) return;
@@ -359,11 +920,8 @@ function obtenerCodigosDevueltosPlano() {
   return (Array.isArray(codigosDevueltos) ? codigosDevueltos : []).map(
     (item) =>
       typeof item === "string"
-        ? item.trim().toUpperCase().slice(0, MAX_CARACTERES_CODIGO)
-        : String(item?.codigo || "")
-            .trim()
-            .toUpperCase()
-            .slice(0, MAX_CARACTERES_CODIGO),
+        ? normalizarCodigoEnvio(item)
+        : normalizarCodigoEnvio(item?.codigo),
   );
 }
 
@@ -387,49 +945,58 @@ async function abrirModalRendicion(id) {
 
   if (typeof lucide !== "undefined") lucide.createIcons();
 
-  // Traer los envíos que dejó en sede (NO_ENTREGADO) y bloquear su eliminación en el cierre
   try {
     const sb = obtenerClienteSupabaseJornada();
-    const hoyInicio = new Date();
-    hoyInicio.setHours(0, 0, 0, 0);
+    const { inicioISO, finISO } = obtenerRangoHoyLocalISO();
 
-    const { data: detallesSede, error } = await sb
+    const { data: detallesHoy, error } = await sb
       .from("detalle_entregas")
-      .select("codigo")
+      .select("codigo, estado")
       .eq("colaborador_id", carteroEnEdicion.id)
-      .eq("estado", "NO_ENTREGADO")
-      .gte("fecha", hoyInicio.toISOString());
+      .in("estado", [
+        ...ESTADOS_SEDE_LECTURA,
+        ESTADO_DEVUELTO_CIERRE,
+        ESTADO_INTENTO_CIERRE,
+      ])
+      .gte("fecha", inicioISO)
+      .lte("fecha", finISO);
 
     if (error) throw error;
 
-    const codigosSedeBD = (detallesSede || [])
-      .map((r) =>
-        String(r.codigo || "")
-          .trim()
-          .toUpperCase()
-          .slice(0, MAX_CARACTERES_CODIGO),
-      )
-      .filter(Boolean);
+    const devueltosDesdeBD = new Set(
+      (detallesHoy || [])
+        .filter(
+          (r) =>
+            ESTADOS_SEDE_LECTURA.includes(r.estado) ||
+            r.estado === ESTADO_DEVUELTO_CIERRE,
+        )
+        .map((r) => normalizarCodigoEnvio(r.codigo))
+        .filter(Boolean),
+    );
 
-    const codigosSedeUnicos = [
-      ...new Set([
-        ...(Array.isArray(carteroEnEdicion.codigosDejoEnSede)
-          ? carteroEnEdicion.codigosDejoEnSede
-          : []),
-        ...codigosSedeBD,
-      ]),
-    ];
+    const intentosDesdeBD = new Set(
+      (detallesHoy || [])
+        .filter((r) => r.estado === ESTADO_INTENTO_CIERRE)
+        .map((r) => normalizarCodigoEnvio(r.codigo))
+        .filter(Boolean),
+    );
 
-    carteroEnEdicion.codigosDejoEnSede = codigosSedeUnicos;
-    codigosDevueltos = codigosSedeUnicos.map((codigo) => ({
+    (carteroEnEdicion.codigosDejoEnSede || []).forEach((cod) => {
+      const limpio = normalizarCodigoEnvio(cod);
+      if (limpio) devueltosDesdeBD.add(limpio);
+    });
+
+    carteroEnEdicion.codigosDejoEnSede = [...devueltosDesdeBD];
+    codigosDevueltos = [...devueltosDesdeBD].map((codigo) => ({
       codigo,
       desdeSede: true,
     }));
+    codigosIntentos = [...intentosDesdeBD];
 
     renderizarTablaCodigos();
     calcularTotalModal();
   } catch (err) {
-    console.warn("No se pudieron cargar envíos de sede al abrir cierre:", err);
+    console.warn("No se pudieron cargar envíos al abrir cierre:", err);
   }
 
   const inputEntregados = document.getElementById("input-entregados");
@@ -447,24 +1014,10 @@ function cerrarModalRendicion() {
   }
 }
 
-// Impide que un Enter accidental guarde el cierre al escribir entregados
 function bloquearEnterEnEntregados(event) {
   if (event.key === "Enter") {
     event.preventDefault();
     event.stopPropagation();
-  }
-}
-
-function formatearInputCodigo(input) {
-  if (!input) return;
-  const limpio = input.value
-    .replace(/[\r\n]+/g, "")
-    .trimStart()
-    .toUpperCase()
-    .slice(0, MAX_CARACTERES_CODIGO);
-
-  if (input.value !== limpio) {
-    input.value = limpio;
   }
 }
 
@@ -506,12 +1059,7 @@ function agregarCodigo(tipo) {
   const input = document.getElementById(inputId);
   if (!input) return;
 
-  const codigo = input.value
-    .replace(/[\r\n]+/g, "")
-    .trim()
-    .toUpperCase()
-    .slice(0, MAX_CARACTERES_CODIGO);
-
+  const codigo = normalizarCodigoEnvio(input.value);
   limpiarAvisoModal();
 
   if (!codigo) {
@@ -549,7 +1097,7 @@ function eliminarCodigoPorTipo(tipo, codigo) {
     );
     if (objetivo && typeof objetivo === "object" && objetivo.desdeSede) {
       mostrarAvisoModal(
-        `El código "${codigo}" fue dejado en sede y no se puede eliminar en el cierre.`,
+        `El código "${codigo}" ya existe y no se puede eliminar en el cierre.`,
       );
       return;
     }
@@ -627,7 +1175,7 @@ function renderizarTablaCodigos() {
         <td class="py-1.5 px-2 text-right">
           ${
             item.desdeSede
-              ? `<span title="Dejado en sede (no se puede eliminar)" class="text-[9px] text-amber-700 font-semibold px-1">Sede</span>`
+              ? `<span title="Ya registrado (no se puede eliminar)" class="text-[9px] text-amber-700 font-semibold px-1">Fijo</span>`
               : `<button type="button" onclick="eliminarCodigoPorTipo('${item.tipo}', '${item.codigo}')"
                   title="Quitar código"
                   class="text-slate-400 hover:text-rose-600 font-bold text-xs px-1 transition">&times;</button>`
@@ -671,42 +1219,30 @@ async function guardarRendicionCartero(e) {
 
   try {
     const sb = obtenerClienteSupabaseJornada();
-    const hoyInicio = new Date();
-    hoyInicio.setHours(0, 0, 0, 0);
+    const { inicioISO, finISO } = obtenerRangoHoyLocalISO();
     const fechaCierre = new Date().toISOString();
 
-    // 1. Traer lo que ya había dejado en sede hoy en detalle_entregas (NO_ENTREGADO)
     const { data: detallesSedeHoy, error: errorSede } = await sb
       .from("detalle_entregas")
       .select("codigo")
       .eq("colaborador_id", carteroEnEdicion.id)
-      .eq("estado", "NO_ENTREGADO")
-      .gte("fecha", hoyInicio.toISOString());
+      .in("estado", ESTADOS_SEDE_LECTURA)
+      .gte("fecha", inicioISO)
+      .lte("fecha", finISO);
 
     if (errorSede) throw errorSede;
 
     const codigosSede = (detallesSedeHoy || [])
-      .map((r) =>
-        String(r.codigo || "")
-          .trim()
-          .toUpperCase()
-          .slice(0, MAX_CARACTERES_CODIGO),
-      )
+      .map((r) => normalizarCodigoEnvio(r.codigo))
       .filter(Boolean);
 
     const codigosModal = obtenerCodigosDevueltosPlano().filter(Boolean);
 
-    // Garantizar que los dejados en sede se mantengan y se sumen los nuevos no entregados al cierre
     const listaDevueltos = [...new Set([...codigosSede, ...codigosModal])];
     const listaIntentos = [
       ...new Set(
         (Array.isArray(codigosIntentos) ? codigosIntentos : [])
-          .map((c) =>
-            String(c || "")
-              .trim()
-              .toUpperCase()
-              .slice(0, MAX_CARACTERES_CODIGO),
-          )
+          .map(normalizarCodigoEnvio)
           .filter(Boolean),
       ),
     ];
@@ -715,12 +1251,12 @@ async function guardarRendicionCartero(e) {
     const totalIntentos = listaIntentos.length;
     const totalCalculado = entregados + totalDevueltos + totalIntentos;
 
-    // 2. Verificar si ya existe registro hoy en `entregas`
     const { data: registrosExistentes, error: errorConsulta } = await sb
       .from("entregas")
       .select("id, fecha")
       .eq("colaborador_id", carteroEnEdicion.id)
-      .gte("fecha", hoyInicio.toISOString())
+      .gte("fecha", inicioISO)
+      .lte("fecha", finISO)
       .order("id", { ascending: false })
       .limit(1);
 
@@ -748,8 +1284,13 @@ async function guardarRendicionCartero(e) {
         .from("detalle_entregas")
         .delete()
         .eq("colaborador_id", carteroEnEdicion.id)
-        .in("estado", ["DEVUELTO", "NO_ENTREGADO", "INTENTO ENTREGA"])
-        .gte("fecha", hoyInicio.toISOString());
+        .in("estado", [
+          ...ESTADOS_SEDE_LECTURA,
+          ESTADO_DEVUELTO_CIERRE,
+          ESTADO_INTENTO_CIERRE,
+        ])
+        .gte("fecha", inicioISO)
+        .lte("fecha", finISO);
 
       if (errorLimpiar) throw errorLimpiar;
     } else {
@@ -768,31 +1309,23 @@ async function guardarRendicionCartero(e) {
         .select("id")
         .single();
 
-      if (errorEntrega) {
-        if (errorEntrega.code === "23505") {
-          throw new Error(
-            "Ya existe un registro registrado para hoy en la base de datos.",
-          );
-        }
-        throw errorEntrega;
-      }
+      if (errorEntrega) throw errorEntrega;
       entregaId = entregaCreada.id;
     }
 
-    // 3. Insertar detalle consolidado (los de sede + nuevos devueltos + intentos)
     const filasDetalle = [
       ...listaDevueltos.map((codigo) => ({
         entrega_id: entregaId,
         colaborador_id: carteroEnEdicion.id,
         codigo,
-        estado: "DEVUELTO",
+        estado: ESTADO_DEVUELTO_CIERRE,
         fecha: fechaCierre,
       })),
       ...listaIntentos.map((codigo) => ({
         entrega_id: entregaId,
         colaborador_id: carteroEnEdicion.id,
         codigo,
-        estado: "INTENTO ENTREGA",
+        estado: ESTADO_INTENTO_CIERRE,
         fecha: fechaCierre,
       })),
     ];
@@ -806,6 +1339,7 @@ async function guardarRendicionCartero(e) {
     }
 
     const ahora = new Date();
+    carteroEnEdicion.entregaId = entregaId;
     carteroEnEdicion.entregados = entregados;
     carteroEnEdicion.devueltos = totalDevueltos;
     carteroEnEdicion.intentos = totalIntentos;
@@ -823,7 +1357,9 @@ async function guardarRendicionCartero(e) {
     notificarJornada("¡Rendición y detalle guardados con éxito!", "success");
     cerrarModalRendicion();
     renderizarTarjetasCarteros();
-    await actualizarContadorBarraDevueltos();
+    if (typeof actualizarContadorBarraDevueltos === "function") {
+      await actualizarContadorBarraDevueltos();
+    }
   } catch (error) {
     console.error("Error al guardar la rendición:", error);
     const mensaje = error?.message || "Error inesperado al guardar.";
@@ -834,6 +1370,7 @@ async function guardarRendicionCartero(e) {
 }
 
 let listaTodosDevueltos = [];
+let rangoFechaActivo = { desde: "", hasta: "" };
 
 function obtenerClienteSupabaseListaDevueltos() {
   return (
@@ -845,15 +1382,191 @@ function obtenerClienteSupabaseListaDevueltos() {
   );
 }
 
+function obtenerFechaHoyLimaInput() {
+  const ahora = new Date();
+  const partes = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Lima",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(ahora);
 
+  const y = partes.find((p) => p.type === "year")?.value;
+  const m = partes.find((p) => p.type === "month")?.value;
+  const d = partes.find((p) => p.type === "day")?.value;
+  return `${y}-${m}-${d}`;
+}
 
+function construirRangoISODesdeFechas(fechaDesde, fechaHasta) {
+  const hoyStr = obtenerFechaHoyLimaInput();
+  const desdeStr = (fechaDesde || fechaHasta || hoyStr).trim();
+  const hastaStr = (fechaHasta || fechaDesde || hoyStr).trim();
+
+  const inicioReal = desdeStr <= hastaStr ? desdeStr : hastaStr;
+  const finReal = desdeStr <= hastaStr ? hastaStr : desdeStr;
+
+  return {
+    desdeNormalizado: inicioReal,
+    hastaNormalizado: finReal,
+    inicioISO: new Date(`${inicioReal}T00:00:00-05:00`).toISOString(),
+    finISO: new Date(`${finReal}T23:59:59.999-05:00`).toISOString(),
+  };
+}
+
+function asegurarEstructuraEstilizadaModalDevueltos() {
+  const modal = document.getElementById("modal-paquetes-devueltos");
+  if (!modal) return;
+
+  const cajaModal = modal.firstElementChild;
+  if (cajaModal && !cajaModal.dataset.estilizado) {
+    cajaModal.dataset.estilizado = "true";
+    cajaModal.classList.add(
+      "rounded-2xl",
+      "shadow-2xl",
+      "border",
+      "border-slate-200/90",
+      "overflow-hidden",
+    );
+  }
+
+  // 1. Total de envíos en el header del modal (sin duplicar)
+  const contadorViejo = document.getElementById("contador-modal-devueltos");
+  if (contadorViejo) {
+    contadorViejo.remove();
+  }
+
+  if (!document.getElementById("total-envios-header-devueltos") && cajaModal) {
+    const headerModal =
+      cajaModal.querySelector("[data-modal-header]") ||
+      cajaModal.firstElementChild;
+
+    if (headerModal) {
+      headerModal.classList.add(
+        "flex",
+        "items-center",
+        "justify-between",
+        "gap-3",
+        "px-4",
+        "py-3",
+        "bg-slate-50",
+        "border-b",
+        "border-slate-200",
+      );
+
+      const badgeTotal = document.createElement("div");
+      badgeTotal.className =
+        "flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-slate-200 shadow-2xs shrink-0";
+      badgeTotal.innerHTML = `
+        <span class="text-[11px] font-medium text-slate-500">Total de envíos:</span>
+        <span id="total-envios-header-devueltos" class="text-xs font-bold text-blue-700">0</span>
+      `;
+
+      const botonCerrar = headerModal.querySelector(
+        'button[onclick*="cerrarModalPaquetesDevueltos"]',
+      );
+      if (botonCerrar) {
+        botonCerrar.insertAdjacentElement("beforebegin", badgeTotal);
+      } else {
+        headerModal.appendChild(badgeTotal);
+      }
+    }
+  }
+
+  // 2. Una sola fila: Buscador + píldora Desde: + píldora Hasta: + botón Buscar
+  if (document.getElementById("fila-unica-filtros-devueltos")) return;
+
+  const inputBuscar = document.getElementById("input-buscar-devuelto");
+  const tabla = document
+    .getElementById("tabla-todos-devueltos")
+    ?.closest("table");
+
+  const filaUnica = document.createElement("div");
+  filaUnica.id = "fila-unica-filtros-devueltos";
+  filaUnica.className = "flex flex-wrap lg:flex-nowrap items-center gap-2 mb-3";
+
+  // Contenedor del buscador (va primero)
+  const contenedorBuscador = document.createElement("div");
+  contenedorBuscador.className =
+    "flex items-center gap-2 flex-1 min-w-[200px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl shadow-2xs focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/20 transition";
+  contenedorBuscador.innerHTML = `<i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>`;
+
+  if (inputBuscar) {
+    const wrapperAnterior = inputBuscar.parentElement;
+    inputBuscar.className =
+      "w-full text-xs bg-transparent border-0 text-slate-700 placeholder:text-slate-400 focus:outline-none";
+    contenedorBuscador.appendChild(inputBuscar);
+    if (wrapperAnterior && wrapperAnterior !== filaUnica) {
+      wrapperAnterior.replaceWith(filaUnica);
+    }
+  } else {
+    contenedorBuscador.innerHTML += `
+      <input
+        type="text"
+        id="input-buscar-devuelto"
+        oninput="filtrarTablaDevueltos()"
+        placeholder="Buscar código, cartero o estado..."
+        class="w-full text-xs bg-transparent border-0 text-slate-700 placeholder:text-slate-400 focus:outline-none"
+      />
+    `;
+    if (tabla) {
+      tabla.insertAdjacentElement("beforebegin", filaUnica);
+    }
+  }
+
+  // Píldora Desde:
+  const pildoraDesde = document.createElement("label");
+  pildoraDesde.htmlFor = "input-fecha-desde";
+  pildoraDesde.className =
+    "flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 rounded-xl shadow-2xs hover:border-blue-300 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/20 transition cursor-pointer shrink-0";
+  pildoraDesde.innerHTML = `
+    <i data-lucide="calendar" class="w-3.5 h-3.5 text-blue-600 shrink-0"></i>
+    <span class="text-xs font-medium text-slate-600 select-none">Desde:</span>
+    <input
+      type="date"
+      id="input-fecha-desde"
+      class="text-xs text-slate-700 bg-transparent border-0 focus:outline-none cursor-pointer"
+    />
+  `;
+
+  // Píldora Hasta:
+  const pildoraHasta = document.createElement("label");
+  pildoraHasta.htmlFor = "input-fecha-hasta";
+  pildoraHasta.className =
+    "flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 rounded-xl shadow-2xs hover:border-blue-300 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/20 transition cursor-pointer shrink-0";
+  pildoraHasta.innerHTML = `
+    <i data-lucide="calendar" class="w-3.5 h-3.5 text-blue-600 shrink-0"></i>
+    <span class="text-xs font-medium text-slate-600 select-none">Hasta:</span>
+    <input
+      type="date"
+      id="input-fecha-hasta"
+      class="text-xs text-slate-700 bg-transparent border-0 focus:outline-none cursor-pointer"
+    />
+  `;
+
+  // Botón Buscar
+  const btnBuscar = document.createElement("button");
+  btnBuscar.type = "button";
+  btnBuscar.id = "btn-buscar-fechas-devueltos";
+  btnBuscar.setAttribute("onclick", "buscarDevueltosPorFecha()");
+  btnBuscar.className =
+    "px-3.5 py-1.5 text-xs font-semibold bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white rounded-xl shadow-xs transition flex items-center gap-1.5 shrink-0";
+  btnBuscar.innerHTML = `
+    <i data-lucide="search" class="w-3.5 h-3.5"></i>
+    <span>Buscar</span>
+  `;
+
+  filaUnica.appendChild(contenedorBuscador);
+  filaUnica.appendChild(pildoraDesde);
+  filaUnica.appendChild(pildoraHasta);
+  filaUnica.appendChild(btnBuscar);
+}
 
 async function actualizarContadorBarraDevueltos() {
   const badge = document.getElementById("badge-total-devueltos-barra");
   if (!badge) return;
 
   try {
-    const devueltosHoy = await obtenerPaquetesDevueltos(true);
+    const devueltosHoy = await obtenerPaquetesDevueltos({ soloHoy: true });
     badge.innerText = devueltosHoy.length;
   } catch (err) {
     console.warn("No se pudo actualizar contador de devueltos:", err);
@@ -871,8 +1584,17 @@ function cerrarModalPaquetesDevueltos() {
 async function abrirModalPaquetesDevueltos() {
   const modal = document.getElementById("modal-paquetes-devueltos");
   const tbody = document.getElementById("tabla-todos-devueltos");
-  const inputBuscar = document.getElementById("input-buscar-devuelto");
 
+  asegurarEstructuraEstilizadaModalDevueltos();
+
+  const hoyStr = obtenerFechaHoyLimaInput();
+  rangoFechaActivo = { desde: hoyStr, hasta: hoyStr };
+
+  const inputDesde = document.getElementById("input-fecha-desde");
+  const inputHasta = document.getElementById("input-fecha-hasta");
+  const inputBuscar = document.getElementById("input-buscar-devuelto");
+  if (inputDesde) inputDesde.value = hoyStr;
+  if (inputHasta) inputHasta.value = hoyStr;
   if (inputBuscar) inputBuscar.value = "";
 
   if (modal) {
@@ -884,23 +1606,23 @@ async function abrirModalPaquetesDevueltos() {
   if (tbody) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="5" class="py-6 px-3 text-center text-[11px] text-slate-400">
-          Consultando paquetes devueltos...
+        <td colspan="5" class="py-8 px-3 text-center text-xs text-slate-400">
+          Consultando envíos del día...
         </td>
       </tr>
     `;
   }
 
   try {
-    listaTodosDevueltos = await obtenerPaquetesDevueltos(false);
+    listaTodosDevueltos = await obtenerPaquetesDevueltos({ soloHoy: true });
     renderizarTablaDevueltos(listaTodosDevueltos);
   } catch (error) {
     console.error("Error al obtener paquetes devueltos:", error);
     if (tbody) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="5" class="py-5 px-3 text-center text-[11px] text-rose-600">
-            Error al cargar los paquetes devueltos.
+          <td colspan="5" class="py-6 px-3 text-center text-xs text-rose-600">
+            Error al cargar los envíos.
           </td>
         </tr>
       `;
@@ -908,22 +1630,80 @@ async function abrirModalPaquetesDevueltos() {
   }
 }
 
-async function obtenerPaquetesDevueltos(soloHoy = false) {
+async function buscarDevueltosPorFecha() {
+  asegurarEstructuraEstilizadaModalDevueltos();
+
+  const tbody = document.getElementById("tabla-todos-devueltos");
+  const btnBuscar = document.getElementById("btn-buscar-fechas-devueltos");
+  const fechaDesde = document.getElementById("input-fecha-desde")?.value || "";
+  const fechaHasta = document.getElementById("input-fecha-hasta")?.value || "";
+
+  const { desdeNormalizado, hastaNormalizado, inicioISO, finISO } =
+    construirRangoISODesdeFechas(fechaDesde, fechaHasta);
+
+  rangoFechaActivo = { desde: desdeNormalizado, hasta: hastaNormalizado };
+
+  if (btnBuscar) btnBuscar.disabled = true;
+
+  if (tbody) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="5" class="py-8 px-3 text-center text-xs text-slate-400">
+          Buscando envíos del ${desdeNormalizado} al ${hastaNormalizado}...
+        </td>
+      </tr>
+    `;
+  }
+
+  try {
+    listaTodosDevueltos = await obtenerPaquetesDevueltos({
+      soloHoy: false,
+      inicioISO,
+      finISO,
+    });
+    filtrarTablaDevueltos();
+  } catch (error) {
+    console.error("Error al buscar paquetes por fecha:", error);
+    if (tbody) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="5" class="py-6 px-3 text-center text-xs text-rose-600">
+            Error al consultar envíos por rango de fecha.
+          </td>
+        </tr>
+      `;
+    }
+  } finally {
+    if (btnBuscar) btnBuscar.disabled = false;
+  }
+}
+
+async function obtenerPaquetesDevueltos(opciones = {}) {
+  const soloHoy =
+    typeof opciones === "boolean" ? opciones : Boolean(opciones?.soloHoy);
+  let inicioISO = opciones?.inicioISO || null;
+  let finISO = opciones?.finISO || null;
+
   const sb = obtenerClienteSupabaseListaDevueltos();
   if (!sb) {
     throw new Error("No se encontró el cliente de Supabase.");
   }
 
+  if (soloHoy || (!inicioISO && !finISO)) {
+    const hoyStr = obtenerFechaHoyLimaInput();
+    const rangoHoy = construirRangoISODesdeFechas(hoyStr, hoyStr);
+    inicioISO = rangoHoy.inicioISO;
+    finISO = rangoHoy.finISO;
+  }
+
   let query = sb
     .from("detalle_entregas")
     .select("id, entrega_id, colaborador_id, codigo, estado, fecha")
-    .order("fecha", { ascending: false });
+    .order("fecha", { ascending: false })
+    .order("id", { ascending: false });
 
-  if (soloHoy) {
-    const hoyInicio = new Date();
-    hoyInicio.setHours(0, 0, 0, 0);
-    query = query.gte("fecha", hoyInicio.toISOString());
-  }
+  if (inicioISO) query = query.gte("fecha", inicioISO);
+  if (finISO) query = query.lte("fecha", finISO);
 
   const { data, error } = await query;
   if (error) throw error;
@@ -944,9 +1724,7 @@ async function obtenerPaquetesDevueltos(soloHoy = false) {
         .map((r) => r.colaborador_id)
         .filter(
           (id) =>
-            id !== null &&
-            id !== undefined &&
-            !mapaNombres.has(String(id)),
+            id !== null && id !== undefined && !mapaNombres.has(String(id)),
         ),
     ),
   ];
@@ -998,21 +1776,39 @@ function filtrarTablaDevueltos() {
   renderizarTablaDevueltos(filtrados);
 }
 
+function obtenerEstiloBadgeEstado(estado) {
+  const normalizado = String(estado || "").toUpperCase();
+  if (normalizado.includes("DEJADO")) {
+    return "bg-amber-50 text-amber-700 border-amber-200";
+  }
+  if (normalizado.includes("DEVUELTO")) {
+    return "bg-rose-50 text-rose-700 border-rose-200";
+  }
+  if (normalizado.includes("INTENTO")) {
+    return "bg-sky-50 text-sky-700 border-sky-200";
+  }
+  return "bg-slate-100 text-slate-700 border-slate-200";
+}
+
 function renderizarTablaDevueltos(filas) {
   const tbody = document.getElementById("tabla-todos-devueltos");
-  const contador = document.getElementById("contador-modal-devueltos");
+  const totalHeaderEl = document.getElementById(
+    "total-envios-header-devueltos",
+  );
 
-  if (contador) {
-    contador.innerText = `${filas.length} ${filas.length === 1 ? "paquete" : "paquetes"}`;
+  const total = Array.isArray(filas) ? filas.length : 0;
+
+  if (totalHeaderEl) {
+    totalHeaderEl.innerText = String(total);
   }
 
   if (!tbody) return;
 
-  if (!filas || filas.length === 0) {
+  if (total === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="5" class="py-6 px-3 text-center text-[11px] text-slate-400">
-          No hay paquetes para mostrar.
+        <td colspan="5" class="py-8 px-3 text-center text-xs text-slate-400">
+          No hay envíos para mostrar en el rango seleccionado.
         </td>
       </tr>
     `;
@@ -1034,388 +1830,21 @@ function renderizarTablaDevueltos(filas) {
             })
           : "-";
 
+      const badgeEstadoClass = obtenerEstiloBadgeEstado(item.estadoTexto);
+
       return `
-        <tr class="hover:bg-slate-50 transition">
-          <td class="py-1.5 px-2.5 text-[10px] text-slate-400 font-medium">${index + 1}</td>
-          <td class="py-1.5 px-2.5 font-mono text-[11px] font-bold text-slate-800">${item.codigo}</td>
-          <td class="py-1.5 px-2.5 text-[11px] text-slate-700 font-medium">${item.nombreCartero}</td>
-          <td class="py-1.5 px-2.5">
-            <span class="inline-block text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">${item.estadoTexto}</span>
+        <tr class="hover:bg-slate-50/90 transition border-b border-slate-100 last:border-b-0">
+          <td class="py-2 px-3 text-[11px] text-slate-400 font-medium">${index + 1}</td>
+          <td class="py-2 px-3 font-mono text-xs font-bold text-slate-800">${item.codigo}</td>
+          <td class="py-2 px-3 text-xs text-slate-700 font-medium">${item.nombreCartero}</td>
+          <td class="py-2 px-3">
+            <span class="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full border ${badgeEstadoClass}">
+              ${item.estadoTexto}
+            </span>
           </td>
-          <td class="py-1.5 px-2.5 text-[10px] text-slate-500">${fechaTexto}</td>
+          <td class="py-2 px-3 text-[11px] text-slate-500 whitespace-nowrap">${fechaTexto}</td>
         </tr>
       `;
     })
     .join("");
 }
-
-
-
-
-
-// ==========================================
-// MODAL "DEJÓ EN SEDE" (PISTOLEO = NO ENTREGADO -> DEVUELTOS)
-// ==========================================
-let estadoModalSede = {
-  carteroId: null,
-  codigos: [],
-};
-
-async function consultarCodigosSedeHoy(clienteSupabase, carteroId) {
-  if (!clienteSupabase || !carteroId) return [];
-
-  const hoyInicio = new Date();
-  hoyInicio.setHours(0, 0, 0, 0);
-
-  const { data, error } = await clienteSupabase
-    .from("detalle_entregas")
-    .select("codigo")
-    .eq("colaborador_id", carteroId)
-    .eq("estado", "NO_ENTREGADO")
-    .gte("fecha", hoyInicio.toISOString())
-    .order("id", { ascending: false });
-
-  if (error) {
-    console.warn("No se pudieron consultar códigos de sede de hoy:", error);
-    return [];
-  }
-
-  return [
-    ...new Set(
-      (data || [])
-        .map((fila) =>
-          String(fila.codigo || "")
-            .trim()
-            .toUpperCase()
-            .slice(0, MAX_CARACTERES_CODIGO),
-        )
-        .filter(Boolean),
-    ),
-  ];
-}
-
-function asegurarModalDejoEnSede() {
-  if (document.getElementById("modal-dejo-en-sede")) return;
-
-  const modalHTML = `
-    <div id="modal-dejo-en-sede" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3">
-      <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
-        <div class="px-4 py-3 bg-amber-50 border-b border-amber-100 flex items-center justify-between">
-          <div>
-            <h3 class="text-sm font-bold text-slate-800 flex items-center gap-1.5">
-              <span>Dejó en sede</span>
-              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
-                No entregado (Devueltos)
-              </span>
-            </h3>
-            <p id="sede-subtitulo-cartero" class="text-[11px] text-slate-600 mt-0.5"></p>
-          </div>
-          <button type="button" onclick="cerrarModalDejoEnSede()" class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1">&times;</button>
-        </div>
-
-        <div class="p-4 space-y-3">
-          <div>
-            <label for="input-pistola-sede" class="block text-[11px] font-semibold text-slate-700 mb-1">
-              Pistolear o ingresar código de envío
-            </label>
-            <div class="flex gap-2">
-              <input
-                type="text"
-                id="input-pistola-sede"
-                autocomplete="off"
-                placeholder="Pistolea aquí y presiona Enter..."
-                class="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono uppercase"
-              />
-              <button
-                type="button"
-                onclick="agregarCodigoSedeDesdeInput()"
-                class="px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg transition">
-                Agregar
-              </button>
-            </div>
-            <p id="sede-mensaje-estado" class="text-[10px] text-slate-500 mt-1 min-h-[14px]"></p>
-          </div>
-
-          <div class="border border-slate-200 rounded-xl overflow-hidden">
-            <div class="bg-slate-50 px-3 py-1.5 border-b border-slate-200 flex justify-between items-center text-[11px]">
-              <span class="font-semibold text-slate-700">Envíos dejados en sede (Devueltos)</span>
-              <span id="sede-contador-codigos" class="font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">0</span>
-            </div>
-            <ul id="lista-codigos-sede" class="max-h-44 overflow-y-auto divide-y divide-slate-100 text-xs">
-              <li class="p-3 text-center text-slate-400 text-[11px]">Aún no se han pistoleado envíos.</li>
-            </ul>
-          </div>
-        </div>
-
-        <div class="px-4 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
-          <button
-            type="button"
-            onclick="cerrarModalDejoEnSede()"
-            class="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition">
-            Cancelar
-          </button>
-          <button
-            type="button"
-            id="btn-guardar-sede"
-            onclick="guardarEnviosDejadosEnSede()"
-            class="px-4 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition shadow-xs">
-            Registrar como No Entregado
-          </button>
-        </div>
-      </div>
-    </div>
-  `;
-
-  document.body.insertAdjacentHTML("beforeend", modalHTML);
-
-  const inputPistola = document.getElementById("input-pistola-sede");
-  if (inputPistola && !inputPistola.dataset.listenerAttached) {
-    inputPistola.dataset.listenerAttached = "true";
-    inputPistola.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        agregarCodigoSedeDesdeInput();
-      }
-    });
-  }
-}
-
-window.abrirModalDejoEnSede = async function (carteroId) {
-  asegurarModalDejoEnSede();
-
-  const cartero = Array.isArray(carterosJornada)
-    ? carterosJornada.find((item) => String(item.id) === String(carteroId))
-    : null;
-
-  if (!cartero || cartero.estado === "cerrado") {
-    notificarJornada(
-      "No se encontró la información del cartero o ya está cerrado.",
-      "error",
-    );
-    return;
-  }
-
-  estadoModalSede = {
-    carteroId: cartero.id,
-    codigos: Array.isArray(cartero.codigosDejoEnSede)
-      ? [...cartero.codigosDejoEnSede]
-      : [],
-  };
-
-  const subtitulo = document.getElementById("sede-subtitulo-cartero");
-  if (subtitulo) {
-    subtitulo.innerText = `Cartero: ${cartero.nombre} (#${cartero.id}) — Se suma a Devueltos y no cierra jornada.`;
-  }
-
-  const msg = document.getElementById("sede-mensaje-estado");
-  if (msg) {
-    msg.className = "text-[10px] text-slate-500 mt-1 min-h-[14px]";
-    msg.innerText = "";
-  }
-
-  renderizarListaCodigosSede();
-
-  const modal = document.getElementById("modal-dejo-en-sede");
-  modal?.classList.remove("hidden");
-
-  const sb = obtenerClienteSupabaseJornada();
-  if (sb) {
-    const codigosBD = await consultarCodigosSedeHoy(sb, cartero.id);
-    if (codigosBD.length > 0) {
-      estadoModalSede.codigos = [
-        ...new Set([...estadoModalSede.codigos, ...codigosBD]),
-      ];
-      renderizarListaCodigosSede();
-    }
-  }
-
-  setTimeout(() => {
-    const input = document.getElementById("input-pistola-sede");
-    if (input) {
-      input.value = "";
-      input.focus();
-    }
-  }, 50);
-};
-
-window.cerrarModalDejoEnSede = function () {
-  const modal = document.getElementById("modal-dejo-en-sede");
-  modal?.classList.add("hidden");
-  estadoModalSede = { carteroId: null, codigos: [] };
-};
-
-window.agregarCodigoSedeDesdeInput = function () {
-  const input = document.getElementById("input-pistola-sede");
-  const msg = document.getElementById("sede-mensaje-estado");
-  if (!input) return;
-
-  const codigo = input.value
-    .replace(/[\r\n]+/g, "")
-    .trim()
-    .toUpperCase()
-    .slice(0, MAX_CARACTERES_CODIGO);
-  if (!codigo) return;
-
-  if (estadoModalSede.codigos.includes(codigo)) {
-    if (msg) {
-      msg.className =
-        "text-[10px] text-amber-600 font-medium mt-1 min-h-[14px]";
-      msg.innerText = `El código "${codigo}" ya fue pistoleado en esta lista.`;
-    }
-    input.select();
-    return;
-  }
-
-  estadoModalSede.codigos.unshift(codigo);
-  input.value = "";
-  input.focus();
-
-  if (msg) {
-    msg.className =
-      "text-[10px] text-emerald-600 font-medium mt-1 min-h-[14px]";
-    msg.innerText = `Agregado "${codigo}" a Devueltos.`;
-  }
-
-  renderizarListaCodigosSede();
-};
-
-window.eliminarCodigoSede = function (index) {
-  estadoModalSede.codigos.splice(index, 1);
-  renderizarListaCodigosSede();
-  document.getElementById("input-pistola-sede")?.focus();
-};
-
-function renderizarListaCodigosSede() {
-  const lista = document.getElementById("lista-codigos-sede");
-  const contador = document.getElementById("sede-contador-codigos");
-  if (!lista) return;
-
-  if (contador) {
-    contador.innerText = String(estadoModalSede.codigos.length);
-  }
-
-  if (estadoModalSede.codigos.length === 0) {
-    lista.innerHTML = `<li class="p-3 text-center text-slate-400 text-[11px]">Aún no se han pistoleado envíos.</li>`;
-    return;
-  }
-
-  lista.innerHTML = estadoModalSede.codigos
-    .map(
-      (cod, idx) => `
-      <li class="px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-slate-50">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="font-mono font-semibold text-slate-800 truncate">${cod}</span>
-          <span class="text-[9px] px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-semibold shrink-0">
-            No entregado
-          </span>
-        </div>
-        <button
-          type="button"
-          onclick="eliminarCodigoSede(${idx})"
-          class="text-slate-400 hover:text-rose-600 text-xs font-bold px-1.5"
-          title="Quitar código">
-          &times;
-        </button>
-      </li>
-    `,
-    )
-    .join("");
-}
-
-window.guardarEnviosDejadosEnSede = async function () {
-  if (!estadoModalSede.carteroId) return;
-
-  if (estadoModalSede.codigos.length === 0) {
-    notificarJornada("¡Pistolea al menos un envío antes de guardar!", "error");
-    document.getElementById("input-pistola-sede")?.focus();
-    return;
-  }
-
-  const btnGuardar = document.getElementById("btn-guardar-sede");
-  if (btnGuardar) {
-    btnGuardar.disabled = true;
-    btnGuardar.innerText = "Guardando...";
-  }
-
-  try {
-    const codigosUnicos = [
-      ...new Set(
-        estadoModalSede.codigos
-          .map((c) =>
-            String(c || "")
-              .trim()
-              .toUpperCase()
-              .slice(0, MAX_CARACTERES_CODIGO),
-          )
-          .filter(Boolean),
-      ),
-    ];
-    const cantidadSede = codigosUnicos.length;
-    const fechaRegistro = new Date().toISOString();
-    const hoyInicio = new Date();
-    hoyInicio.setHours(0, 0, 0, 0);
-
-    const cartero = Array.isArray(carterosJornada)
-      ? carterosJornada.find(
-          (item) => String(item.id) === String(estadoModalSede.carteroId),
-        )
-      : null;
-
-    const sb = obtenerClienteSupabaseJornada();
-
-    if (sb) {
-      const { error: errorBorrarPrevios } = await sb
-        .from("detalle_entregas")
-        .delete()
-        .eq("colaborador_id", estadoModalSede.carteroId)
-        .eq("estado", "NO_ENTREGADO")
-        .gte("fecha", hoyInicio.toISOString());
-
-      if (errorBorrarPrevios) throw errorBorrarPrevios;
-
-      const filasDetalle = codigosUnicos.map((codigo) => ({
-        entrega_id: null,
-        colaborador_id: estadoModalSede.carteroId,
-        codigo,
-        estado: "NO_ENTREGADO",
-        fecha: fechaRegistro,
-      }));
-
-      const { error: errorDetalle } = await sb
-        .from("detalle_entregas")
-        .insert(filasDetalle);
-
-      if (errorDetalle) throw errorDetalle;
-    }
-
-    if (cartero) {
-      cartero.codigosDejoEnSede = [...codigosUnicos];
-      cartero.devueltos = cantidadSede;
-      cartero.total =
-        (Number(cartero.entregados) || 0) +
-        (Number(cartero.devueltos) || 0) +
-        (Number(cartero.intentos) || 0);
-      cartero.estado = "pendiente";
-    }
-
-    renderizarTarjetasCarteros();
-    await actualizarContadorBarraDevueltos();
-
-    notificarJornada(
-      `¡Se guardaron ${cantidadSede} envío(s) como Devueltos para ${cartero?.nombre || "el cartero"}!`,
-      "success",
-    );
-    cerrarModalDejoEnSede();
-  } catch (err) {
-    console.error("Error al registrar envíos dejados en sede:", err);
-    notificarJornada(
-      "Error al guardar en sede: " + (err?.message || "Error inesperado."),
-      "error",
-    );
-  } finally {
-    if (btnGuardar) {
-      btnGuardar.disabled = false;
-      btnGuardar.innerText = "Registrar como No Entregado";
-    }
-  }
-};
