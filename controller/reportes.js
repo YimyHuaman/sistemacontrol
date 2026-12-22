@@ -1289,14 +1289,23 @@ window.miFuncionReporte = async function () {
       ? `${Math.round((matriz.granTotalEE / matriz.granTotalTE) * 100)}%`
       : "0%";
 
+  const fmtNum = (val) =>
+    val === 0 ? `<span class="cero">0</span>` : String(val);
+
   const thFechas = matriz.fechasColumnas
-    .map((f) => `<th colspan="4">${formatearFechaCortaDDMM(f)}</th>`)
+    .map(
+      (f) =>
+        `<th colspan="4" class="grupo-fecha">${formatearFechaCortaDDMM(f)}</th>`,
+    )
     .join("");
 
   const thSub = matriz.fechasColumnas
     .map(
       () =>
-        `<th class="sub">EE</th><th class="sub">D</th><th class="sub">I</th><th class="sub">TE</th>`,
+        `<th class="sub grupo-start">EE</th>` +
+        `<th class="sub">D</th>` +
+        `<th class="sub">I</th>` +
+        `<th class="sub grupo-end">TE</th>`,
     )
     .join("");
 
@@ -1305,10 +1314,10 @@ window.miFuncionReporte = async function () {
       const celdasFechasHTML = f.celdasFecha
         .map(
           (c) => `
-          <td class="num">${c.ee}</td>
-          <td class="num">${c.d}</td>
-          <td class="num">${c.i}</td>
-          <td class="num total-dia">${c.te}</td>
+          <td class="num grupo-start">${fmtNum(c.ee)}</td>
+          <td class="num">${fmtNum(c.d)}</td>
+          <td class="num">${fmtNum(c.i)}</td>
+          <td class="num total-dia grupo-end">${fmtNum(c.te)}</td>
         `,
         )
         .join("");
@@ -1317,10 +1326,10 @@ window.miFuncionReporte = async function () {
         <tr>
           <td class="colab">${f.nombre}</td>
           ${celdasFechasHTML}
-          <td class="num total-rango">${f.totalEE}</td>
-          <td class="num total-rango">${f.totalD}</td>
-          <td class="num total-rango">${f.totalI}</td>
-          <td class="num total-rango bold">${f.totalTE}</td>
+          <td class="num total-rango rango-start">${fmtNum(f.totalEE)}</td>
+          <td class="num total-rango">${fmtNum(f.totalD)}</td>
+          <td class="num total-rango">${fmtNum(f.totalI)}</td>
+          <td class="num total-rango total-rango-te bold rango-end">${fmtNum(f.totalTE)}</td>
         </tr>
       `;
     })
@@ -1329,15 +1338,15 @@ window.miFuncionReporte = async function () {
   const totalesDiaHTML = matriz.totalesPorFecha
     .map(
       (t) => `
-      <td class="num pie">${t.ee}</td>
-      <td class="num pie">${t.d}</td>
-      <td class="num pie">${t.i}</td>
-      <td class="num pie bold">${t.te}</td>
+      <td class="num pie grupo-start">${fmtNum(t.ee)}</td>
+      <td class="num pie">${fmtNum(t.d)}</td>
+      <td class="num pie">${fmtNum(t.i)}</td>
+      <td class="num pie bold grupo-end">${fmtNum(t.te)}</td>
     `,
     )
     .join("");
 
-  const ventanaImpresion = window.open("", "_blank", "width=1100,height=720");
+  const ventanaImpresion = window.open("", "_blank", "width=1180,height=760");
   if (!ventanaImpresion) {
     alert("Permite las ventanas emergentes para exportar el reporte en PDF.");
     return;
@@ -1350,24 +1359,135 @@ window.miFuncionReporte = async function () {
       <meta charset="UTF-8" />
       <title>Reporte por Fechas (${fechaDesdeFmt} - ${fechaHastaFmt})</title>
       <style>
-        @page { size: A4 landscape; margin: 10mm; }
-        body { font-family: Arial, sans-serif; font-size: 11px; color: #1e293b; margin: 12px; }
-        h1 { font-size: 15px; margin: 0 0 4px 0; }
-        .meta { font-size: 10.5px; color: #475569; margin-bottom: 10px; }
-        .leyenda { font-size: 10px; color: #334155; background: #f8fafc; border: 1px solid #e2e8f0; padding: 5px 8px; border-radius: 5px; margin-bottom: 10px; }
-        .resumen { display: flex; gap: 12px; margin-bottom: 10px; font-size: 10.5px; }
-        .resumen div { background: #f8fafc; border: 1px solid #e2e8f0; padding: 5px 9px; border-radius: 5px; }
-        table { width: 100%; border-collapse: collapse; font-size: 10px; }
-        th, td { border: 1px solid #cbd5e1; padding: 4px 5px; }
-        th { background: #f1f5f9; text-align: center; }
-        th.sub { font-size: 9px; background: #f8fafc; }
-        td.colab { text-align: left; font-weight: 600; white-space: nowrap; }
+        @page { size: A4 landscape; margin: 8mm; }
+        * {
+          box-sizing: border-box;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+        }
+        body {
+          font-family: Arial, sans-serif;
+          font-size: 10.5px;
+          color: #0f172a;
+          margin: 10px;
+        }
+        h1 { font-size: 15px; margin: 0 0 4px 0; color: #0f172a; }
+        .meta { font-size: 10.5px; color: #334155; margin-bottom: 8px; }
+        .leyenda {
+          font-size: 10px;
+          color: #0f172a;
+          background: #f1f5f9;
+          border: 1.5px solid #475569;
+          padding: 5px 8px;
+          border-radius: 4px;
+          margin-bottom: 8px;
+        }
+        .resumen { display: flex; gap: 10px; margin-bottom: 10px; font-size: 10.5px; }
+        .resumen div {
+          background: #f8fafc;
+          border: 1.5px solid #475569;
+          padding: 5px 10px;
+          border-radius: 4px;
+        }
+
+        table {
+          width: 100%;
+          border-collapse: collapse;
+          border: 2px solid #0f172a;
+          font-size: 9.5px;
+        }
+        th, td {
+          border: 1px solid #94a3b8;
+          padding: 3.5px 4px;
+        }
+
+        /* Encabezados */
+        thead th {
+          background: #e2e8f0;
+          color: #0f172a;
+          text-align: center;
+          border-bottom: 1.5px solid #0f172a;
+        }
+        th.grupo-fecha {
+          background: #cbd5e1;
+          font-weight: 700;
+          border-left: 2px solid #1e293b;
+          border-right: 2px solid #1e293b;
+        }
+        th.sub {
+          font-size: 8.5px;
+          background: #f1f5f9;
+          color: #1e293b;
+        }
+        th.rango-hdr {
+          background: #bfdbfe !important;
+          border-left: 2.5px solid #0f172a;
+          border-right: 2px solid #0f172a;
+        }
+        th.rango-sub {
+          background: #dbeafe !important;
+        }
+
+        /* Márgenes verticales entre bloques de días */
+        .grupo-start { border-left: 2px solid #1e293b !important; }
+        .grupo-end   { border-right: 2px solid #1e293b !important; }
+
+        /* Columna mensajero */
+        td.colab, th.colab-hdr {
+          text-align: left;
+          font-weight: 700;
+          white-space: nowrap;
+          background: #f8fafc;
+          border-right: 2.5px solid #0f172a !important;
+        }
+
+        /* Celdas numéricas */
         td.num { text-align: center; }
-        td.total-dia { font-weight: 600; background: #fafafa; }
-        td.total-rango { background: #eff6ff; }
-        td.pie { background: #f1f5f9; font-weight: bold; }
-        .bold { font-weight: bold; }
-        @media print { body { margin: 0; } }
+        tbody tr:nth-child(even) td { background: #f8fafc; }
+        tbody tr:hover td { background: #eef2ff; }
+
+        td.total-dia {
+          font-weight: 700;
+          background: #e2e8f0 !important;
+          color: #0f172a;
+        }
+
+        /* Bloque Total Rango */
+        .rango-start { border-left: 2.5px solid #0f172a !important; }
+        .rango-end   { border-right: 2px solid #0f172a !important; }
+        td.total-rango {
+          background: #eff6ff !important;
+          font-weight: 600;
+        }
+        td.total-rango-te {
+          background: #dbeafe !important;
+          color: #0f172a;
+        }
+
+        /* Fila TOTAL GENERAL */
+        tr.fila-total td {
+          border-top: 2.5px solid #0f172a !important;
+          border-bottom: 2px solid #0f172a !important;
+        }
+        td.pie {
+          background: #cbd5e1 !important;
+          font-weight: 700;
+          color: #0f172a;
+        }
+        td.pie-rango {
+          background: #93c5fd !important;
+          font-weight: 700;
+          color: #0f172a;
+        }
+
+        .cero { color: #94a3b8; font-weight: 400; }
+        .bold { font-weight: 700; }
+
+        @media print {
+          body { margin: 0; }
+          thead { display: table-header-group; }
+          tr { break-inside: avoid; page-break-inside: avoid; }
+        }
       </style>
     </head>
     <body>
@@ -1385,27 +1505,27 @@ window.miFuncionReporte = async function () {
       <table>
         <thead>
           <tr>
-            <th rowspan="2" style="text-align:left;">Mensajero</th>
+            <th rowspan="2" class="colab-hdr">Mensajero</th>
             ${thFechas}
-            <th colspan="4" style="background:#dbeafe;">Total Rango</th>
+            <th colspan="4" class="rango-hdr">Total Rango</th>
           </tr>
           <tr>
             ${thSub}
-            <th class="sub" style="background:#eff6ff;">EE</th>
-            <th class="sub" style="background:#eff6ff;">D</th>
-            <th class="sub" style="background:#eff6ff;">I</th>
-            <th class="sub" style="background:#eff6ff;">TE</th>
+            <th class="sub rango-sub rango-start">EE</th>
+            <th class="sub rango-sub">D</th>
+            <th class="sub rango-sub">I</th>
+            <th class="sub rango-sub rango-end">TE</th>
           </tr>
         </thead>
         <tbody>
           ${filasHTML}
-          <tr>
-            <td class="pie" style="text-align:left;">TOTAL GENERAL</td>
+          <tr class="fila-total">
+            <td class="pie colab" style="text-align:left;">TOTAL GENERAL</td>
             ${totalesDiaHTML}
-            <td class="num pie" style="background:#dbeafe;">${matriz.granTotalEE}</td>
-            <td class="num pie" style="background:#dbeafe;">${matriz.granTotalD}</td>
-            <td class="num pie" style="background:#dbeafe;">${matriz.granTotalI}</td>
-            <td class="num pie" style="background:#dbeafe;">${matriz.granTotalTE}</td>
+            <td class="num pie-rango rango-start">${matriz.granTotalEE}</td>
+            <td class="num pie-rango">${matriz.granTotalD}</td>
+            <td class="num pie-rango">${matriz.granTotalI}</td>
+            <td class="num pie-rango rango-end">${matriz.granTotalTE}</td>
           </tr>
         </tbody>
       </table>
